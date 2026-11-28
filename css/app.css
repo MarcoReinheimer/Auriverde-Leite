@@ -3835,3 +3835,12 @@
   .vr-equip input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
   /* + Novo: só Manutenção e Venda (Nova OS e Abrir chamado viraram o "Quando?" da Manutenção; Novo produtor fica na busca) */
   .novo-op.novo-fora { display: none !important; }
+  /* Aves e Suínos: some o que é só da ordenha (plano preventivo, calculadoras da bomba, médias de leite) */
+  body:is(.ativ-aves, .ativ-suinos) .so-leite { display: none !important; }
+  .ativ-bar-home { margin: 0 0 12px; }
+  /* entrada: Leite · Aves · Suínos com a cor de cada um */
+  .ap-opcao.ap-ativ.ativ-leite { --c: var(--ordenha); } .ap-opcao.ap-ativ.ativ-aves { --c: var(--aves); } .ap-opcao.ap-ativ.ativ-suinos { --c: var(--suinos); }
+  .ap-opcao.ap-ativ .ap-opcao-ico { color: var(--c); }
+  .ap-opcao.ap-ativ.on { border-color: var(--c); }
+  .ap-opcao.ap-ativ.on .ap-opcao-ico { background: var(--c); color: #FFFFFF; }
+  .ap-como-ativ { margin: 0 0 12px; }

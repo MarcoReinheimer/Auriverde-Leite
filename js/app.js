@@ -109,13 +109,19 @@
       });
     });
   }
+  function classeAtividade() {
+    ATIVIDADES.forEach(a => document.body.classList.toggle('ativ-' + a.id, a.id === atividadeAtual));
+  }
+  try { classeAtividade(); } catch (e) {}
   function mudarAtividade(id) {
     if (!ATIV[id] || id === atividadeAtual) return;
     atividadeAtual = id;
     try { localStorage.setItem(CHAVE_ATIVIDADE, id); } catch (e) {}
+    classeAtividade();
     pintarBarrasAtividade();
     const v = document.body.dataset.view;
     try {
+      if (v === 'home') renderResumoHome();
       if (v === 'ordens') renderOrdens();
       if (v === 'vendas') { renderResumoVendas(); renderOrcamentos(); }
     } catch (e) {}
@@ -166,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.13';
+  const APP_VERSAO = '2026.11.28.14';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -245,7 +251,7 @@
     const lado = arrumarTelas(name);
     $('fab-add-produtor').hidden = (name !== 'produtores');
     document.body.dataset.view = name;
-    if (name === 'ordens' || name === 'vendas') pintarBarrasAtividade();
+    if (name === 'ordens' || name === 'vendas' || name === 'home') { classeAtividade(); pintarBarrasAtividade(); }
     const abaDaBarra = name === 'setor' ? (setorAberto === 'comercial' ? 'venda' : 'home') : name === 'calctec' && ctVoltar === 'mais' ? 'mais' : name === 'estoque' && esVoltar === 'mais' ? 'mais' : TAB_DA_VIEW[lado || name];
     document.querySelectorAll('.tab').forEach(t => {
       const ativa = t.dataset.tab === abaDaBarra;
@@ -6728,7 +6734,39 @@
       bloco('<div class="entrada-icone">👤</div><div class="entrada-titulo">Não consegui identificar sua conta</div><div class="entrada-sub">Saia e entre de novo com o seu e-mail e senha.</div>');
     }
   }
+  // entrada: Leite, Aves ou Suínos (cada um com as suas telas; dá para trocar depois no topo)
+  var apAtiv = null;
+  const AP_ATIV_SUB = { leite: 'Ordenha, resfriador e conforto animal', aves: 'Aviários: comedouro, bebedouro, ambiência e aquecimento', suinos: 'Granjas: comedouro, bebedouro, ventilação e aquecimento' };
+  function apMontarAtividades(bloco) {
+    const box = bloco.querySelector('.ap-escolha');
+    const sub = bloco.querySelector('.entrada-sub');
+    if (sub) sub.textContent = 'Com qual atividade você vai trabalhar?';
+    apAtiv = atividadeAtual;
+    box.hidden = false;
+    box.setAttribute('aria-label', 'Atividade');
+    box.innerHTML = '';
+    ATIVIDADES.forEach(a => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ap-opcao ap-ativ ativ-' + a.id;
+      b.dataset.modo = a.id;
+      b.setAttribute('role', 'radio');
+      b.innerHTML = '<span class="ap-opcao-ico">' + iconeHtml(a.ic) + '</span><span class="ap-opcao-txt"><span class="ap-opcao-tit"></span><span class="ap-opcao-sub"></span></span><span class="ap-opcao-marca">' + iconeHtml('check') + '</span>';
+      b.querySelector('.ap-opcao-tit').textContent = a.nome;
+      b.querySelector('.ap-opcao-sub').textContent = AP_ATIV_SUB[a.id];
+      b.addEventListener('click', () => { apAtiv = a.id; pintar(); });
+      b.addEventListener('dblclick', () => { apAtiv = a.id; entrarNoApp(); });
+      box.appendChild(b);
+    });
+    const pintar = () => box.querySelectorAll('.ap-opcao').forEach(b => {
+      const on = b.dataset.modo === apAtiv;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    pintar();
+  }
   function entrarNoApp() {
+    if (apAtiv && ATIV[apAtiv]) { mudarAtividade(apAtiv); classeAtividade(); }
     clearTimeout(timerEntrada);
     if (acesso.estado !== 'ativo') return;
     entrouNestaSessao = true;
@@ -12106,9 +12144,10 @@
   function focoManutencao() {
     return acesso.estado === 'ativo' && podeVer('visitas') && meusSetores().includes('manutencao');
   }
-  function painelManut() {
+  // soAtividade: só a atividade escolhida (Início); a Tela do setor e as pendências usam todas
+  function painelManut(soAtividade) {
     const hoje = todayISO(), em7 = addDaysISO(hoje, 7);
-    const l = osVisiveis();
+    const l = soAtividade ? osVisiveis().filter(daAtividade) : osVisiveis();
     const at = (a, b) => dataRefOS(a).localeCompare(dataRefOS(b)) || (Number(a.numero) || 0) - (Number(b.numero) || 0);
     const atrasadas = l.filter(osAtrasada).sort(at);
     const hojeL = l.filter(o => { const st = statusOS(o); return (st === 'agendada' || st === 'andamento') && !osAtrasada(o) && (o.agendadaPara === hoje || (st === 'andamento' && !o.agendadaPara)); })
@@ -12125,7 +12164,7 @@
     document.body.classList.toggle('foco-manut', foco);
     $('home-manut').hidden = !foco;
     if (!foco || $('view-home').hidden) return;
-    const pm = painelManut();
+    const pm = painelManut(true);
     // cada lista mostra só as primeiras; "Ver mais" abre as Ordens já filtradas
     const pinta = (id, lista, max, filtro, acoes) => {
       const box = $(id);
@@ -12157,7 +12196,8 @@
     $('hm-sec-semana').hidden = !pinta('hm-semana', pm.semana, 8, {});
     $('hm-semana-n').textContent = String(pm.semana.length);
     // preventivas: revisões vencidas ou vencendo nos próximos 15 dias
-    const prev = produtores.filter(p => p.proximaRevisao && diasAte(p.proximaRevisao) <= REVISAO_ALERTA_DIAS).sort((a, b) => a.proximaRevisao.localeCompare(b.proximaRevisao));
+    // revisão da ordenhadeira é do Leite
+    const prev = atividadeAtual !== 'leite' ? [] : produtores.filter(p => p.proximaRevisao && diasAte(p.proximaRevisao) <= REVISAO_ALERTA_DIAS).sort((a, b) => a.proximaRevisao.localeCompare(b.proximaRevisao));
     const boxP = $('hm-prev');
     boxP.innerHTML = '';
     const ativasPorProd = {};
@@ -13099,16 +13139,16 @@
     if (!card) return;
     const slot = $('an-chamados-slot'), ch = $('hm-chamados');
     if (ch && slot && ch.parentNode !== slot) slot.appendChild(ch);
-    const nAn = podeAnotar() ? anotacoesAbertas().length : 0;
+    const nAn = podeAnotar() ? anotacoesAbertas().filter(daAtividade).length : 0;
     let nCh = 0;
-    try { nCh = focoManutencao() ? painelManut().chamados.length : 0; } catch (e) {}
+    try { nCh = focoManutencao() ? painelManut(true).chamados.length : 0; } catch (e) {}
     card.hidden = !(nAn + nCh);
     $('an-lista-n').textContent = String(nAn + nCh);
   }
   function renderListaAnotacoes() {
     const card = $('an-lista-card');
     if (!card) return;
-    const l = podeAnotar() ? anotacoesAbertas() : [];
+    const l = podeAnotar() ? anotacoesAbertas().filter(daAtividade) : [];
     pintarParaAgendar();
     const box = $('an-lista');
     box.innerHTML = '';
@@ -20481,9 +20521,9 @@
     const kp = $('ini-kpis'), at = $('ini-atalhos');
     const itens = [];
     if (podeVer('visitas')) {
-      const pm = painelManut();
+      const pm = painelManut(true);
       let prev = 0;
-      try { planoGeral().forEach(({ plano }) => { prev += plano.vencidas + plano.breve; }); } catch (e) {}
+      if (atividadeAtual === 'leite') { try { planoGeral().forEach(({ plano }) => { prev += plano.vencidas + plano.breve; }); } catch (e) {} }
       itens.push({ k: 'hoje', n: pm.hoje.length, rot: 'OS de hoje', cls: pm.hoje.length ? 'info' : '' });
       itens.push({ k: 'atrasadas', n: pm.atrasadas.length, rot: 'Atrasadas', cls: pm.atrasadas.length ? 'alerta' : '' });
       itens.push({ k: 'prev', n: prev, rot: 'Trocas a fazer', cls: prev ? 'atencao' : '' });
@@ -20509,7 +20549,7 @@
     // mais abaixo, também não se repetem aqui.
     const setoresNaTela = !focoManutencao();
     const cand = [
-      { nome: 'Preventiva', ic: 'calendar-check', cor: 'var(--s-manutencao)', ok: podeVer('visitas'), fn: () => { pvFiltro = 'proximas'; abrirPreventivas('home'); } },
+      { nome: 'Preventiva', ic: 'calendar-check', cor: 'var(--s-manutencao)', ok: podeVer('visitas') && atividadeAtual === 'leite', fn: () => { pvFiltro = 'proximas'; abrirPreventivas('home'); } },
       { nome: 'Rota do dia', ic: 'route', cor: 'var(--accent-txt)', ok: podeVer('produtores'), fn: () => abrirRota() },
       // Vendas virou aba da barra: no lugar, a lista de produtores (que saiu da barra)
       { nome: 'Produtores', ic: 'users', cor: 'var(--s-comercial)', ok: podeVer('produtores'), fn: () => showView('produtores') },
@@ -21234,7 +21274,7 @@
     const box = bloco.querySelector('.ap-escolha');
     if (!box) return;
     if (DEMO_ATIVO && adminReal()) { integMontarEntrarComo(bloco); return; }
-    if (!AREA_PRODUTOR_LIGADA) { apModo = 'tecnico'; box.hidden = true; return; }   // sem "Sou produtor": entra direto
+    if (!AREA_PRODUTOR_LIGADA) { apModo = 'tecnico'; apMontarAtividades(bloco); return; }   // sem "Sou produtor": escolhe a atividade
     const sub = bloco.querySelector('.entrada-sub');
     if (sub) sub.textContent = 'Como você quer entrar?';
     const OPCOES = [
@@ -22798,7 +22838,9 @@
     box.className = 'ap-escolha ap-como';
     box.setAttribute('role', 'group');
     box.setAttribute('aria-label', 'Entrar como');
-    box.innerHTML = '<div class="ap-como-tit">Entrar como:</div><div class="ap-como-grade"></div>';
+    box.innerHTML = '<div class="ap-como-tit">Atividade:</div><div class="ativ-bar-form ap-como-ativ"></div><div class="ap-como-tit">Entrar como:</div><div class="ap-como-grade"></div>';
+    const campoAtivDemo = campoUmaAtividade(box.querySelector('.ap-como-ativ'), atividadeAtual, v => { apAtiv = v; });
+    apAtiv = campoAtivDemo.get();
     const grade = box.querySelector('.ap-como-grade');
     // técnicos também vendem: "Técnico" já leva Manutenção e Vendas, então Vendas sozinho não aparece
     DEMO_COMO.filter(c => !(SETOR[c.id] && setorDesligado(c.id)) && c.id !== 'comercial' && !(c.id === 'produtor' && !AREA_PRODUTOR_LIGADA)).forEach(c => {
@@ -22820,6 +22862,7 @@
   }
   function integEntrarComo(id) {
     if (!DEMO_ATIVO || !adminReal() || !demoComoInfo(id)) return;
+    if (apAtiv && ATIV[apAtiv]) { mudarAtividade(apAtiv); classeAtividade(); }
     if (id === 'tela') { location.href = './?tv'; return; }   // a tela abre no endereço dela e não grava nada
     clearTimeout(timerEntrada);
     entrouNestaSessao = true;
