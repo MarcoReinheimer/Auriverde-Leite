@@ -72,7 +72,8 @@
     if (sessao) { sessao = s; return; }
     sessao = s;
     // fora do aviso do login: chamadas ao Supabase dentro dele podem travar
-    setTimeout(() => guardarPerfil(s), 0);
+    // a Tela do setor não grava nada, nem o nome do perfil (a espera dá tempo de o usuário da tela ser levado para o ./?tv)
+    if (!MODO_TV) setTimeout(() => guardarPerfil(s), 5000);
     esconderLogin();
     resolverSessao(s);
   }
@@ -141,6 +142,7 @@
   #av-login.av-tv[hidden]{display:none}
   #av-login.av-tv .av-topo,#av-login.av-tv .av-box{display:none}
   #av-login .av-desc{display:none}
+  html.modo-tv #av-login [data-ir="criar"]{display:none}
   #av-login.av-tv .av-desc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.5vh;padding:4vw;text-align:center}
   #av-login .av-desc-tit{font-size:6vw;font-weight:700;line-height:1.1}
   #av-login .av-desc-sub{font-size:3vw;color:#A3B3BF}

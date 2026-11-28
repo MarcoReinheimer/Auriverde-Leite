@@ -3563,6 +3563,15 @@
   .av-pref input { flex: none; width: 22px; height: 22px; }
   .mais-avisos .av-prefs .campo-dica { margin-top: 6px; }
 
+  /* ajustes da Tela do setor */
+  .ts-dia { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; flex-wrap: wrap; }
+  .ts-dia-nome { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; font-weight: 600; color: var(--ink); cursor: pointer; }
+  .ts-dia-nome input { width: 22px; height: 22px; }
+  .ts-dia-nome input[hidden] { display: none; }
+  .ts-horas { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-soft); }
+  .ts-horas[hidden] { display: none; }
+  .ts-horas input { width: auto; min-width: 104px; min-height: 44px; }
+
   /* =====================================================================
      TELA DO SETOR (modo TV, ./?tv): fundo escuro e letras grandes para ler de longe.
      Tudo é medido em --u (1% da altura do monitor, ou menos num monitor estreito), que o
@@ -3647,6 +3656,8 @@
   .tv-ok-sub { max-width: 60ch; font-size: calc(var(--u) * 3.2); color: var(--tv-soft); }
   .tv-msg { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 1.6); padding: 0 calc(var(--u) * 6); text-align: center; }
   .tv.com-aviso .tv-kpis, .tv.com-aviso .tv-corpo { display: none; }
+  .tv.com-aviso, .tv.com-aviso * { cursor: auto; }
+  .tv-msg-btn { margin-top: calc(var(--u) * 1); padding: 0.6em 1.4em; border: 1px solid var(--tv-linha); border-radius: 12px; background: transparent; color: var(--tv-soft); font: inherit; font-size: calc(var(--u) * 2.4); cursor: pointer; }
   .tv-msg-ico { font-size: calc(var(--u) * 12); line-height: 1; }
   .tv-msg-tit { font-size: calc(var(--u) * 6.5); font-weight: 700; }
   .tv-msg-sub { max-width: 60ch; font-size: calc(var(--u) * 3.4); color: var(--tv-soft); }

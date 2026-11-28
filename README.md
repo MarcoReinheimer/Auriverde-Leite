@@ -26,6 +26,7 @@ App instalável (PWA) hospedado no GitHub Pages, com banco compartilhado no Supa
 | `fontes/` | fonte IBM Plex Sans da tela (`.woff2`) e do PDF (`.ttf`, baixada só ao gerar PDF) |
 | `.github/workflows/manter-supabase.yml` | tarefa diária que não deixa o Supabase pausar (ver abaixo) |
 | `emails-supabase.md` | e-mails do login em português (confirmação de cadastro e troca de senha), para colar no Supabase |
+| `supabase/tela-do-setor.sql` | regras do usuário da Tela do setor (ver "Tela do setor") |
 | `supabase/functions/enviar-avisos/` | função do Supabase que manda os avisos no celular (ver "Avisos no celular") |
 
 Ao trocar um arquivo de `img/` ou `fontes/`, aumente a `VERSAO` no `sw.js`: esses arquivos ficam guardados no celular e só são baixados de novo quando a versão muda.
@@ -166,6 +167,26 @@ Quem monta o calendário é a função **agenda** do Supabase (`supabase/functio
    ```
    curl -i "https://<ref>.supabase.co/functions/v1/agenda?t=00000000000000000000000000000000"
    ```
+
+## Tela do setor (modo TV)
+Um monitor no setor, ligado o dia todo, mostrando o que está atrasado e pendente na Manutenção, sem ninguém mexer. Abre em `endereço-do-app/?tv`.
+
+**Uma vez, no Supabase:** cole o arquivo `supabase/tela-do-setor.sql` no SQL Editor e rode. Ele trava o usuário da tela (não grava nada e só recebe o que a tela mostra, sem valores, telefone ou CPF). Se um dia rodar o `supabase.sql` de novo, rode este logo depois.
+
+**Usuário da tela:**
+1. No notebook, num **perfil novo do Chrome** (ninguém mais entra por ele), abra o endereço normal do app, toque em **Criar conta** e peça acesso (função "Outro").
+2. No seu app: Administração → o pedido → papel **Tela do setor (só leitura)** → Aprovar. O notebook vai sozinho para a tela.
+3. Para tirar o usuário do notebook: Administração → bloqueie o usuário. A tela mostra "Usuário da tela bloqueado" com o botão **Sair da conta**.
+
+**Abrir sozinha ao ligar o notebook (Windows):** crie um atalho na pasta Inicializar (`Win+R`, `shell:startup`) com:
+```
+"C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk --autoplay-policy=no-user-gesture-required "https://ENDEREÇO-DO-APP/?tv"
+```
+`--kiosk` deixa em tela cheia; `--autoplay-policy` deixa o bip tocar sem ninguém clicar. No Windows, deixe "Suspender" e "Desligar a tela" em **Nunca** na tomada.
+
+**Ajustes** (horário, tempo de troca, telas, técnicos e bip): Mais → Tela do setor (TV), só o Administrador. A tela pega sozinha.
+
+Bom saber: com o usuário da tela os dados chegam em até 30 segundos (ele não usa o tempo real, que mandaria a OS inteira, com valores). Ela recarrega sozinha de madrugada e quando sai versão nova. Fora do horário, um toque ou uma tecla acende por 1 minuto.
 
 ## Nunca coloque no config.js
 A chave **service_role / secret** nem a senha do banco. Nem a chave **privada** VAPID dos avisos (só a pública vai lá).
