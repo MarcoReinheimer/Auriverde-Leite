@@ -1,5 +1,5 @@
 // =====================================================================
-// Ordenha360 · Edge Function "enviar-avisos" (avisos no celular, Web Push)
+// Auriverde Posto 66 · Edge Function "enviar-avisos" (avisos no celular, Web Push)
 //
 // Três jeitos de chamar (POST, corpo em JSON):
 //  - { "modo": "lembretes" }  pelo agendador do Supabase, a cada 15 minutos, com o cabeçalho
@@ -150,7 +150,7 @@ async function diario() {
     let escolhida = null;
     for (const o of opcoes) { if (!(await jaEnviado(o.chave))) { escolhida = o; break; } }
     if (!escolhida) continue;
-    const n = await enviar(porProdutor[pid], { titulo: 'Ordenha360', texto: escolhida.texto, tela: 'p-inicio', tag: 'diario-' + pid });
+    const n = await enviar(porProdutor[pid], { titulo: 'Auriverde Posto 66', texto: escolhida.texto, tela: 'p-inicio', tag: 'diario-' + pid });
     if (n) {
       await marcarEnviado(escolhida.chave, { produtorId: pid, tipo: escolhida.tipo, texto: escolhida.texto });
       await marcarEnviado('dia_' + pid + '_' + hoje, { produtorId: pid, tipo: escolhida.tipo, aparelhos: n });

@@ -1,5 +1,5 @@
 // =====================================================================
-// Ordenha360 · Edge Function "agenda" (as visitas do técnico no calendário do celular)
+// Auriverde Posto 66 · Edge Function "agenda" (as visitas do técnico no calendário do celular)
 //
 // GET /functions/v1/agenda?t=<token>  →  text/calendar (.ics)
 // Traz as OS em aberto (aberta, agendada ou em andamento) com data marcada de UM técnico,
@@ -164,8 +164,8 @@ Deno.serve(async (req) => {
     const prods = await produtoresDe(prefixo, [...new Set(lista.map((o: Record<string, any>) => String(o.produtorId || '')).filter(Boolean))]);
     const agora = Date.now();
     const quem = String(usuario.apelido || '').trim();
-    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Ordenha360//Agenda do tecnico//PT-BR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-      'X-WR-CALNAME:' + txt('Ordenha360' + (quem ? ' · ' + quem : '') + (prefixo ? ' (demonstração)' : '')),
+    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Auriverde Posto 66//Agenda do tecnico//PT-BR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      'X-WR-CALNAME:' + txt('Auriverde Posto 66' + (quem ? ' · ' + quem : '') + (prefixo ? ' (demonstração)' : '')),
       'X-WR-TIMEZONE:America/Sao_Paulo', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H'];
     lista.sort((a: Record<string, any>, b: Record<string, any>) => String(a.agendadaPara).localeCompare(String(b.agendadaPara)))
       .forEach((o: Record<string, any>) => L.push(...evento(o, prods[String(o.produtorId)], agora)));

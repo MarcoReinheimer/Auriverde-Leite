@@ -1,10 +1,10 @@
 // Deixa o app abrir sem internet. Guarda os arquivos do app e as bibliotecas
 // (Excel, PDF, fontes). NUNCA guarda os dados do Supabase: esses vêm sempre do banco.
-const VERSAO = 'ordenha360-v16';
+const VERSAO = 'posto66-v17';
 // logo, ícone e fontes saíram de dentro do index.html para estes arquivos (img/ e fontes/)
 const ESTATICOS = ['./img/logo.png', './img/favicon.png',
   './fontes/ibm-plex-sans-400.woff2', './fontes/ibm-plex-sans-500.woff2', './fontes/ibm-plex-sans-600.woff2', './fontes/ibm-plex-sans-700.woff2',
-  './fontes/plex-pdf-normal.ttf', './fontes/plex-pdf-bold.ttf', './modelos/orcamento.xlsx'];
+  './fontes/plex-pdf-normal.ttf', './fontes/plex-pdf-bold.ttf', './modelos/orcamento.xlsx', './modelos/orcamento-auriverde.xlsx'];
 // o CSS e o JS do app saíram de dentro do index.html (versões compactadas, geradas pelo npm run build)
 const ARQUIVOS = ['./', './index.html', './css/app.min.css', './js/app.min.js', './config.js', './supabase.js', './claude-supabase.js', './claude-local.js',
   './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png'].concat(ESTATICOS);
@@ -46,7 +46,7 @@ self.addEventListener('push', (e) => {
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { texto: e.data ? e.data.text() : '' }; }
   const opcoes = { body: d.texto || '', icon: './icon-192.png', badge: './icon-192.png', lang: 'pt-BR', data: { tela: d.tela || '' } };
   if (d.tag) opcoes.tag = d.tag;
-  e.waitUntil(self.registration.showNotification(d.titulo || 'Ordenha360', opcoes));
+  e.waitUntil(self.registration.showNotification(d.titulo || 'Auriverde Posto 66', opcoes));
 });
 // toque no aviso: traz o app para frente (ou abre) na tela certa
 self.addEventListener('notificationclick', (e) => {

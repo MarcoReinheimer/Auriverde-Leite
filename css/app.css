@@ -39,7 +39,7 @@
     --art-bg: var(--accent-suave);
     /* setores, tipos de equipamento, situação da OS e faixas do ITU */
     --s-manutencao: #1A7FBF; --s-veterinaria: #A64D63; --s-qualidade: #0E7F84; --s-nutricao: #4F7F1C; --s-comercial: #8A6A12;
-    --ordenha: #1A7FBF; --resfriador: #0E8388; --conforto: #8B5E3C;
+    --ordenha: #1A7FBF; --resfriador: #0E8388; --conforto: #8B5E3C; --aves: #B7791F; --suinos: #B5476B;
     --os-aberta: var(--soon); --os-agendada: var(--s-manutencao); --os-andamento: #7B4FC4; --os-concluida: var(--accent); --os-cancelada: var(--ink-soft);
     --itu-verde: var(--accent); --itu-amarelo: #A88000; --itu-laranja: #C4620E; --itu-vermelho: var(--tax);
     color-scheme: light;
@@ -59,7 +59,7 @@
       --tab-bg: rgba(20, 29, 36, 0.95); --topo-bg: rgba(13, 20, 25, 0.92);
       --skel: #1B252D; --skel-luz: #25303A; --ic-vazio: #384652;
       --s-manutencao: #5B9FCC; --s-veterinaria: #D98A9C; --s-qualidade: #4FB0B3; --s-nutricao: #93BD5C; --s-comercial: #D0B25A;
-      --ordenha: #4BA6DC; --resfriador: #3BB3B5; --conforto: #C89366;
+      --ordenha: #4BA6DC; --resfriador: #3BB3B5; --conforto: #C89366; --aves: #E0A84A; --suinos: #E07FA0;
       --os-andamento: #B79AF2; --itu-amarelo: #E3C04A; --itu-laranja: #F2994A;
       color-scheme: dark;
     }
@@ -74,7 +74,7 @@
     --tab-bg: rgba(20, 29, 36, 0.95); --topo-bg: rgba(13, 20, 25, 0.92);
     --skel: #1B252D; --skel-luz: #25303A; --ic-vazio: #384652;
     --s-manutencao: #5B9FCC; --s-veterinaria: #D98A9C; --s-qualidade: #4FB0B3; --s-nutricao: #93BD5C; --s-comercial: #D0B25A;
-    --ordenha: #4BA6DC; --resfriador: #3BB3B5; --conforto: #C89366;
+    --ordenha: #4BA6DC; --resfriador: #3BB3B5; --conforto: #C89366; --aves: #E0A84A; --suinos: #E07FA0;
     --os-andamento: #B79AF2; --itu-amarelo: #E3C04A; --itu-laranja: #F2994A;
     color-scheme: dark;
   }
@@ -782,7 +782,7 @@
   /* cabeçalho das telas internas (na tela inicial quem mostra o logo é o banner) */
   header { gap: 10px; margin-bottom: 14px; }
   header .logo-badge { border-radius: 11px; padding: 6px 9px; box-shadow: var(--shadow-press); }
-  header .logo-badge img { height: 24px; }
+  header .logo-badge img { height: 32px; }
   header .title { font-size: 22px; font-weight: 700; line-height: 1; padding-top: 3px; }
   body[data-view="home"] .wrap > header { display: none; }
   /* o banner é o primeiro elemento da página (avisos ficam logo abaixo dele) e só aparece na tela inicial */
@@ -3005,7 +3005,7 @@
   body:is([data-view="home"], [data-view="entrada"]) .hero-banner::before { display: none !important; }
   body:is([data-view="home"], [data-view="entrada"]) .hero-topo { display: contents; }
   body:is([data-view="home"], [data-view="entrada"]) .hero-banner .logo-badge { order: 1; padding: 4px 7px !important; border-radius: 8px !important; box-shadow: none !important; }
-  body:is([data-view="home"], [data-view="entrada"]) .hero-banner .logo-badge img { height: 20px !important; }
+  body:is([data-view="home"], [data-view="entrada"]) .hero-banner .logo-badge img { height: 30px !important; }
   body[data-view="home"] .hero-saud { order: 2; flex: 1; min-width: 0; }
   body[data-view="home"] .hero-saud::after,
   body:is([data-view="home"], [data-view="entrada"]) .hero-entrada,
@@ -3666,8 +3666,7 @@
   .tv.noite > :not(.tv-noite-hora) { display: none !important; }
   .tv-noite-hora { position: absolute; transform: translate(-50%, -50%); font-size: calc(var(--u) * 3); color: #2C343B; font-variant-numeric: tabular-nums; }
 
-  /* =====================================================================
-     TABLET: aproveita a largura da tela (de 720px para cima).
+  /* ==============================================================     TABLET: aproveita a largura da tela (de 720px para cima).
      Só vale quando a tela tem 600px ou mais nos dois lados: o celular deitado passa de 720px
      de largura, mas continua como sempre. O mesmo corte está no app.js (MQ_LADO).
      ===================================================================== */
@@ -3801,3 +3800,38 @@
     html.modo-cliente .topo { grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr); }
     html.modo-cliente .topo:has(.topo-acao:not([hidden])) .topo-titulo { max-width: calc(100vw - 200px); }
   }
+=======
+  /* ---------- atividades: Leite · Aves · Suínos ---------- */
+  .ativ-bar, .ativ-bar-form { display: flex; gap: 8px; }
+  .ativ-bar { margin: 2px 0 14px; }
+  .ativ-bar-form.mini { margin: 0 0 10px; }
+  .ativ-op { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 8px 10px;
+    border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .ativ-bar-form .ativ-op { min-height: 38px; font-size: 13.5px; }
+  .ativ-op .ic { width: 17px; height: 17px; flex: none; }
+  .ativ-op.ativ-leite { --c: var(--ordenha); } .ativ-op.ativ-aves { --c: var(--aves); } .ativ-op.ativ-suinos { --c: var(--suinos); }
+  .ativ-op .ic { color: var(--c); }
+  .ativ-op.on { background: var(--c); border-color: var(--c); color: #FFFFFF; box-shadow: 0 2px 8px color-mix(in srgb, var(--c) 30%, transparent); }
+  .ativ-op.on .ic { color: #FFFFFF; }
+  .ativ-tag { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; font-size: 11px; font-weight: 700; line-height: 1.5;
+    padding: 0 7px; border-radius: 999px; color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); white-space: nowrap; }
+  .ativ-tag .ic { width: 11px; height: 11px; }
+  .ativ-tag.ativ-leite { --c: var(--ordenha); } .ativ-tag.ativ-aves { --c: var(--aves); } .ativ-tag.ativ-suinos { --c: var(--suinos); }
+  /* atalhos do topo da aba Venda */
+  .venda-atalhos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 14px; }
+  .venda-atalho { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 72px; padding: 10px 4px;
+    border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; text-align: center; }
+  .venda-atalho .ic { width: 22px; height: 22px; color: var(--accent-txt); }
+  .venda-atalho.principal { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .venda-atalho.principal .ic { color: var(--accent-ink); }
+  /* "Quando?" da Manutenção */
+  .ag-quando { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .ag-quando button { min-height: 56px; padding: 8px 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; line-height: 1.2; }
+  .ag-quando button small { font-size: 11px; font-weight: 500; color: var(--ink-soft); }
+  .ag-quando button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .ag-quando button.on small { color: var(--accent-ink); opacity: .85; }
+  .vr-equip { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; color: var(--ink-soft); cursor: pointer; }
+  .vr-equip input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+  /* + Novo: só Manutenção e Venda (Nova OS e Abrir chamado viraram o "Quando?" da Manutenção; Novo produtor fica na busca) */
+  .novo-op.novo-fora { display: none !important; }

@@ -1,5 +1,5 @@
 /*
- * Ordenha360 · banco compartilhado (Supabase)
+ * Auriverde Posto 66 · banco compartilhado (Supabase)
  * ------------------------------------------
  * O app foi escrito para rodar dentro do Claude, que fornece banco de dados,
  * identificação e downloads por meio de "window.claude". Este arquivo cria um
@@ -158,9 +158,9 @@
     caixa.id = 'av-login';
     caixa.hidden = true;
     caixa.innerHTML =
-      '<div class="av-topo"><span class="av-logo"><img alt="Ordenha360" src="img/logo.png"></span></div>' +
+      '<div class="av-topo"><span class="av-logo"><img alt="Auriverde Posto 66" src="img/logo.png"></span></div>' +
       '<div class="av-box">' +
-      '<h1>Boas-vindas ao Ordenha360</h1><p class="av-sub">Manutenção de ordenha, resfriador e conforto animal</p>' +
+      '<h1>Boas-vindas ao Auriverde Posto 66</h1><p class="av-sub">Manutenção e vendas: leite, aves e suínos</p>' +
       '<div class="av-card" id="av-card"></div>' +
       '<div class="av-rodape">Seus dados ficam protegidos: cada pessoa só vê o que tem permissão.</div>' +
       '</div>';

@@ -5,10 +5,168 @@
   // Os dados deles continuam guardados no banco. Para trazer de volta, troque para false
   // (aí volta a valer o "Módulos ativos" da Administração).
   const SO_MANUTENCAO = true;
+  // Área do produtor (o app do produtor): desligada. Os técnicos são os únicos que usam o app.
+  // O código continua aqui: para voltar, é só trocar para true.
+  const AREA_PRODUTOR_LIGADA = false;
+
+  // ---------- atividades: Leite, Aves e Suínos ----------
+  // Cada produtor tem uma ou mais atividades; OS, vendas, orçamentos e anotações guardam a sua.
+  // O que já estava no banco não é regravado: sem atividade marcada = Leite.
+  const ATIVIDADES = [
+    { id: 'leite', nome: 'Leite', ic: 'milk' },
+    { id: 'aves', nome: 'Aves', ic: 'egg' },
+    { id: 'suinos', nome: 'Suínos', ic: 'piggy-bank' }
+  ];
+  const ATIV = Object.fromEntries(ATIVIDADES.map(a => [a.id, a]));
+  const CHAVE_ATIVIDADE = 'auriverde_atividade';   // a última escolhida nas abas Manutenção e Venda (por aparelho)
+  var atividadeAtual = (() => { try { const v = localStorage.getItem(CHAVE_ATIVIDADE); return ATIV[v] ? v : 'leite'; } catch (e) { return 'leite'; } })();
+  // categorias da OS: Ordenha, Resfriador e Conforto são do Leite; Aves e Suínos são a própria atividade
+  const atividadeDaCategoria = c => (c === 'aves' || c === 'suinos') ? c : 'leite';
+  const CATS_LEITE_OS = ['ordenha', 'resfriador', 'conforto'];
+  const categoriaDaAtividade = (a, atual) => a === 'aves' || a === 'suinos' ? a : (CATS_LEITE_OS.includes(atual) ? atual : 'ordenha');
+  const atividadeDe = r => (r && ATIV[r.atividade]) ? r.atividade : (r && (r.categoria === 'aves' || r.categoria === 'suinos') ? r.categoria : 'leite');
+  // botões de categoria da OS: só as atividades do produtor (e a que já está escolhida)
+  function filtrarCategoriasOS(container, pid, atual) {
+    const p = pid ? produtorPorId(pid) : null;
+    const acts = atividadesDoProdutor(p);
+    container.querySelectorAll('button[data-cat]').forEach(b => {
+      const a = atividadeDaCategoria(b.dataset.cat);
+      b.hidden = !(acts.includes(a) || a === atividadeDaCategoria(atual) || a === atividadeAtual && ['ordens', 'vendas'].includes(document.body.dataset.view));
+    });
+  }
+  const daAtividade = r => atividadeDe(r) === atividadeAtual;
+  function atividadesDoProdutor(p) {
+    const l = (p && Array.isArray(p.atividades) ? p.atividades : []).filter(a => ATIV[a]);
+    return l.length ? ATIVIDADES.map(a => a.id).filter(a => l.includes(a)) : ['leite'];
+  }
+  // atividade de um registro novo: a da aba em que a pessoa está; fora das abas, a do produtor
+  function atividadeSugerida(pid) {
+    const p = pid ? ((typeof produtoresTodos !== 'undefined' && produtoresTodos.find(x => x.id === pid)) || produtores.find(x => x.id === pid)) : null;
+    const acts = atividadesDoProdutor(p);
+    const naAba = ['ordens', 'vendas'].includes(document.body.dataset.view);
+    return naAba || !p || acts.includes(atividadeAtual) ? atividadeAtual : acts[0];
+  }
+  // vendeu ou atendeu numa atividade nova: ela entra no cadastro do produtor
+  function garantirAtividadeNoProdutor(pid, atividade) {
+    if (!pid || !ATIV[atividade]) return;
+    const p = (typeof produtoresTodos !== 'undefined' && produtoresTodos.find(x => x.id === pid)) || produtores.find(x => x.id === pid);
+    if (!p) return;
+    const acts = atividadesDoProdutor(p);
+    if (acts.includes(atividade) && Array.isArray(p.atividades) && p.atividades.length) return;
+    const nova = ATIVIDADES.map(a => a.id).filter(a => acts.includes(a) || a === atividade);
+    gravar('update', 'produtores/' + pid, { atividades: nova });
+  }
+  const RE_ATIV_VISITA = /^(?:demo_)?produtores\/([^/]+)\/visitas\/([^/]+)$/;
+  const RE_ATIV_DOC = /^(?:demo_)?(vendas|orcamentos|anotacoes)\/([^/]+)$/;
+  // OS, venda, orçamento e anotação NOVOS levam a atividade (muda o próprio objeto, para o índice das OS ir junto)
+  function carimbarAtividade(tipo, caminho, dados) {
+    if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return dados;
+    // OS mudou de categoria: a atividade acompanha
+    if (tipo === 'update') { if (RE_ATIV_VISITA.test(caminho) && dados.categoria) dados.atividade = atividadeDaCategoria(dados.categoria); return dados; }
+    if (tipo !== 'set') return dados;
+    let pid = null, id = null, col = 'visitas';
+    const m = RE_ATIV_VISITA.exec(caminho);
+    if (m) { pid = m[1]; id = m[2]; }
+    else {
+      const d = RE_ATIV_DOC.exec(caminho);
+      if (!d) return dados;
+      col = d[1]; id = d[2]; pid = dados.produtorId || null;
+    }
+    // OS: a atividade sai da categoria (Aves e Suínos são categorias próprias)
+    if (col === 'visitas' && dados.categoria && !dados.atividade) dados.atividade = atividadeDaCategoria(dados.categoria);
+    if (dados.atividade && ATIV[dados.atividade]) { garantirAtividadeNoProdutor(pid, dados.atividade); return dados; }
+    // registro que já existia sem atividade é do Leite (não muda de atividade ao ser regravado)
+    const jaExiste = col === 'visitas' ? (typeof ordensIndice !== 'undefined' && ordensIndice.some(o => o.id === id))
+      : col === 'vendas' ? (typeof vendasTodas !== 'undefined' && (vendasTodas || []).some(v => v.id === id))
+      : col === 'orcamentos' ? (typeof orcamentosTodos !== 'undefined' && (orcamentosTodos || []).some(o => o.id === id)) : false;
+    dados.atividade = jaExiste ? 'leite' : atividadeSugerida(pid);
+    if (!jaExiste) garantirAtividadeNoProdutor(pid, dados.atividade);
+    return dados;
+  }
+  function etiquetaAtividade(id) {
+    const a = ATIV[id] || ATIV.leite;
+    const t = document.createElement('span');
+    t.className = 'ativ-tag ativ-' + a.id;
+    t.innerHTML = iconeHtml(a.ic);
+    t.appendChild(document.createTextNode(a.nome));
+    return t;
+  }
+  // barra "Leite · Aves · Suínos" do topo das abas Manutenção e Venda
+  function pintarBarrasAtividade() {
+    document.querySelectorAll('.ativ-bar').forEach(box => {
+      box.innerHTML = '';
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', 'Atividade');
+      ATIVIDADES.forEach(a => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ativ-op ativ-' + a.id + (a.id === atividadeAtual ? ' on' : '');
+        b.setAttribute('aria-pressed', a.id === atividadeAtual ? 'true' : 'false');
+        b.innerHTML = iconeHtml(a.ic);
+        b.appendChild(document.createTextNode(a.nome));
+        b.addEventListener('click', () => mudarAtividade(a.id));
+        box.appendChild(b);
+      });
+    });
+  }
+  function mudarAtividade(id) {
+    if (!ATIV[id] || id === atividadeAtual) return;
+    atividadeAtual = id;
+    try { localStorage.setItem(CHAVE_ATIVIDADE, id); } catch (e) {}
+    pintarBarrasAtividade();
+    const v = document.body.dataset.view;
+    try {
+      if (v === 'ordens') renderOrdens();
+      if (v === 'vendas') { renderResumoVendas(); renderOrcamentos(); }
+    } catch (e) {}
+  }
+  // escolha de várias atividades (cadastro do produtor)
+  function campoAtividades(box, selecionadas) {
+    let sel = (selecionadas && selecionadas.length ? selecionadas : [atividadeAtual]).filter(a => ATIV[a]);
+    const pintar = () => {
+      box.innerHTML = '';
+      ATIVIDADES.forEach(a => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        const on = sel.includes(a.id);
+        b.className = 'ativ-op ativ-' + a.id + (on ? ' on' : '');
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.innerHTML = iconeHtml(a.ic);
+        b.appendChild(document.createTextNode(a.nome));
+        b.addEventListener('click', () => {
+          sel = on ? sel.filter(x => x !== a.id) : sel.concat(a.id);
+          if (!sel.length) sel = [a.id];   // pelo menos uma
+          pintar();
+        });
+        box.appendChild(b);
+      });
+    };
+    pintar();
+    return () => ATIVIDADES.map(a => a.id).filter(a => sel.includes(a));
+  }
+  // escolha de UMA atividade (Manutenção e Venda rápida)
+  function campoUmaAtividade(box, inicial, aoMudar) {
+    let atual = ATIV[inicial] ? inicial : atividadeAtual;
+    const pintar = () => {
+      box.innerHTML = '';
+      ATIVIDADES.forEach(a => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ativ-op ativ-' + a.id + (a.id === atual ? ' on' : '');
+        b.setAttribute('aria-pressed', a.id === atual ? 'true' : 'false');
+        b.innerHTML = iconeHtml(a.ic);
+        b.appendChild(document.createTextNode(a.nome));
+        b.addEventListener('click', () => { atual = a.id; pintar(); if (aoMudar) aoMudar(atual); });
+        box.appendChild(b);
+      });
+    };
+    pintar();
+    return { get: () => atual, set: v => { if (ATIV[v]) { atual = v; pintar(); } } };
+  }
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.12';
+  const APP_VERSAO = '2026.11.28.13';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -48,8 +206,8 @@
   const VIEWS = ['entrada', 'p-login', 'p-inicio', 'p-prop', 'p-qual', 'p-prat', 'p-cham', 'admin', 'home', 'setor', 'mais', 'encaminhamentos', 'ordens', 'preventivas', 'calctec', 'estoque', 'painel', 'calc', 'historico', 'produtores', 'produtor', 'leite', 'medias', 'pmls', 'rota', 'vendas', 'venda-form', 'venda', 'orcamento'];
   // qual aba da barra de baixo fica acesa em cada tela
   const TAB_DA_VIEW = {
-    entrada: 'home', admin: 'mais', home: 'home', calc: 'mais', historico: 'mais', produtores: 'visitas', produtor: 'visitas', rota: 'visitas',
-    leite: 'home', medias: 'home', pmls: 'home', vendas: 'mais', 'venda-form': 'mais', venda: 'mais', orcamento: 'mais',
+    entrada: 'home', admin: 'mais', home: 'home', calc: 'venda', historico: 'venda', produtores: 'mais', produtor: 'mais', rota: 'mais',
+    leite: 'home', medias: 'home', pmls: 'home', vendas: 'venda', 'venda-form': 'venda', venda: 'venda', orcamento: 'venda',
     encaminhamentos: 'mais', mais: 'mais', ordens: 'ordens', preventivas: 'ordens', calctec: 'home', estoque: 'home', painel: 'mais'
   };
   // Tablet deitado (e computador): em Produtores e em Ordens a lista fica à esquerda e a ficha aberta à direita.
@@ -87,7 +245,8 @@
     const lado = arrumarTelas(name);
     $('fab-add-produtor').hidden = (name !== 'produtores');
     document.body.dataset.view = name;
-    const abaDaBarra = name === 'setor' ? (setorAberto === 'comercial' ? 'mais' : 'home') : name === 'calctec' && ctVoltar === 'mais' ? 'mais' : name === 'estoque' && esVoltar === 'mais' ? 'mais' : TAB_DA_VIEW[lado || name];
+    if (name === 'ordens' || name === 'vendas') pintarBarrasAtividade();
+    const abaDaBarra = name === 'setor' ? (setorAberto === 'comercial' ? 'venda' : 'home') : name === 'calctec' && ctVoltar === 'mais' ? 'mais' : name === 'estoque' && esVoltar === 'mais' ? 'mais' : TAB_DA_VIEW[lado || name];
     document.querySelectorAll('.tab').forEach(t => {
       const ativa = t.dataset.tab === abaDaBarra;
       t.classList.toggle('ativa', ativa);
@@ -227,6 +386,7 @@
   // banco confirmou, ou {enviado: false, naFila: true} quando ficou guardado para depois.
   function gravar(tipo, caminho, dados) {
     if (soLeitura()) return Promise.resolve({ enviado: false, recusado: 'so_leitura' });   // Tela do setor: não grava nada
+    try { dados = carimbarAtividade(tipo, caminho, dados); } catch (e) {}
     const id = enfileirar(tipo, caminho, dados);
     const espera = new Promise(res => { (esperasFila[id] = esperasFila[id] || []).push(res); });
     reentregar(colecaoDe(caminho));
@@ -500,6 +660,8 @@
     aplicarModulos(docs.find(d => d.id === 'modulos'));
     try { aplicarConfigPrev(docs.find(d => d.id === 'preventiva')); } catch (e) {}
     try { aplicarTiposPeca(docs.find(d => d.id === 'tiposPeca')); } catch (e) {}
+    try { aplicarEquipVenda(docs.find(d => d.id === 'equipVenda')); } catch (e) {}
+    try { const ea = docs.find(d => d.id === 'equipAntigos'); equipAntigosFeitos = (ea && ea.feitos) || {}; } catch (e) {}
     const antigo = docs.find(d => d.id === 'vendas') || {};   // versão anterior guardava só a comissão aqui
     const geral = docs.find(d => d.id === 'geral') || {};
     const novo = { ...CONFIG_PADRAO };
@@ -877,7 +1039,7 @@
   async function gerarXlsx(ExcelJS, abas) {
     const VERDE = 'FF0E3B5C';
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'Ordenha360';
+    wb.creator = 'Auriverde Posto 66';
     wb.created = new Date();
 
     const paraData = iso => {
@@ -1104,7 +1266,7 @@
       const bytes = await montarPlanilha(ExcelJS, calcRows, visRows);
       const arquivo = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       try {
-        await downloads.save({ filename: nomeArquivoDemo('ordenha360-' + todayISO() + '.xlsx'), data: arquivo });
+        await downloads.save({ filename: nomeArquivoDemo('posto66-' + todayISO() + '.xlsx'), data: arquivo });
       } catch (e) {
         const code = e && e.code;
         if (code === 'declined') return; // a pessoa cancelou: tudo bem
@@ -1124,8 +1286,8 @@
   // =====================================================
   // VISITAS: PRODUTORES
   // =====================================================
-  const CAT_COLOR = { ordenha: 'var(--ordenha)', resfriador: 'var(--resfriador)', conforto: 'var(--conforto)' };
-  const CAT_LABEL = { ordenha: 'Ordenha', resfriador: 'Resfriador', conforto: 'Conforto animal' };
+  const CAT_COLOR = { ordenha: 'var(--ordenha)', resfriador: 'var(--resfriador)', conforto: 'var(--conforto)', aves: 'var(--aves)', suinos: 'var(--suinos)' };
+  const CAT_LABEL = { ordenha: 'Ordenha', resfriador: 'Resfriador', conforto: 'Conforto animal', aves: 'Aves', suinos: 'Suínos' };
 
   // Busca sem diferenciar maiúsculas nem acentos ("joao" acha "João")
   function normalizarBusca(s) {
@@ -1451,7 +1613,7 @@
     if (v.vacuoKpa) linhas.push('Vácuo deixado: ' + v.vacuoKpa + ' kPa.');
     if (v.descricao) linhas.push('Observações: ' + v.descricao);
     if (v.revisao.responsavelTecnico) linhas.push('Responsável técnico: ' + v.revisao.responsavelTecnico + '.');
-    linhas.push('', 'Criado pelo app Ordenha360.');
+    linhas.push('', 'Criado pelo app Auriverde Posto 66.');
     return linhas.join('\n');
   }
 
@@ -1569,7 +1731,7 @@
     const d = iso => iso.replace(/-/g, '');
     const dh = (iso, h) => d(iso) + 'T' + h.replace(':', '') + '00';
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Ordenha360//App Ordenha360//PT-BR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Auriverde Posto 66//App//PT-BR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
       'UID:' + String(ev.uid || novoId()).replace(/[^\w.-]/g, '') + '@auriverde.app', 'DTSTAMP:' + stamp];
     if (horaValida(ev.hora)) {
       L.push('DTSTART:' + dh(ev.data, ev.hora), 'DTEND:' + dh(ev.data, horaValida(ev.horaFim) ? ev.horaFim : somarHora(ev.hora, 60)));
@@ -1682,7 +1844,7 @@
       titulo: (CAT_LABEL[o.categoria] || 'OS') + ' – ' + nome + ' (' + numOS(o.numero) + ')',
       data: o.agendadaPara, ...turnoDoEvento(o),
       local: localAgenda(p) || o.produtorLocal || '',
-      descricao: linhas.join('\n') + '\n\nCriado pelo app Ordenha360.'
+      descricao: linhas.join('\n') + '\n\nCriado pelo app Auriverde Posto 66.'
     };
   }
   function eventoPreventiva(p, itens) {
@@ -1692,7 +1854,7 @@
       titulo: 'Troca preventiva – ' + (p.nome || '') + ': ' + itens.map(i => i.comp.nome).join(', '),
       data, local: localAgenda(p),
       descricao: ['Próxima troca prevista pelo plano preventivo:'].concat(itens.map(i => '• ' + i.comp.nome + ' (' + vidaTxt(i.comp) + (i.ultima ? '; última troca em ' + fmtDate(i.ultima.data) : '') + ')'))
-        .concat(['', 'Criado pelo app Ordenha360.']).join('\n')
+        .concat(['', 'Criado pelo app Auriverde Posto 66.']).join('\n')
     };
   }
   function linhaBotaoAgenda(ev, rotulo) {
@@ -1711,6 +1873,7 @@
   })();
   function preencherFormProdutor(p) {
     $('produtor-nome-input').value = p.nome || '';
+    pfAtivGet = campoAtividades($('produtor-ativ'), Array.isArray(p.atividades) && p.atividades.length ? atividadesDoProdutor(p) : (p.id || editandoProdutorId ? ['leite'] : [atividadeAtual]));
     $('produtor-propriedade-input').value = p.propriedade || '';
     $('produtor-telefone-input').value = p.telefone || '';
     $('produtor-linha-input').value = p.linha || '';
@@ -1751,6 +1914,7 @@
       telefone: $('produtor-telefone-input').value.trim(),
       linha: $('produtor-linha-input').value.trim(),
       cidade: $('produtor-cidade-input').value.trim(),
+      atividades: pfAtivGet ? pfAtivGet() : ['leite'],
       estado: $('produtor-estado-input').value || 'SC',
       referencia: $('produtor-referencia-input').value.trim(),
       localizacao, lat: loc.lat, lng: loc.lng,
@@ -1936,6 +2100,7 @@
     st.textContent = 'Na propriedade, toque para guardar o ponto do GPS. Funciona sem internet.';
     st.className = 'campo-dica';
   }
+  var crAtivGet = null, pfAtivGet = null;
   function abrirCadastroRapido(nomeInicial = '', callback = null) {
     if (!podeLancar('produtores')) { avisar('Você não tem permissão para cadastrar produtores.'); return; }
     crCallback = callback;
@@ -1944,6 +2109,7 @@
     $('cr-nome').value = nomeInicial || '';
     $('cr-whats').value = '';
     $('cr-cidade').value = '';
+    crAtivGet = campoAtividades($('cr-ativ'), [atividadeAtual]);
     crDicaGps();
     $('cr-gps').textContent = '📍 Usar minha localização';
     // escolhendo produtor para uma OS ou venda: só "Salvar" (o fluxo continua sozinho depois)
@@ -1973,7 +2139,7 @@
       if (!ok) return;
       crConfirmouDup = true;
     }
-    const dados = { nome, telefone, cidade: cidadeCanonica($('cr-cidade').value.trim()) };
+    const dados = { nome, telefone, cidade: cidadeCanonica($('cr-cidade').value.trim()), atividades: crAtivGet ? crAtivGet() : [atividadeAtual] };
     if (crLoc) Object.assign(dados, { lat: crLoc.lat, lng: crLoc.lng, localizacao: crLoc.lat.toFixed(6) + ', ' + crLoc.lng.toFixed(6) });
     const cb = crCallback;
     const voltar = voltarDaTelaAtual();
@@ -2653,7 +2819,7 @@
       const bytes = await montarPlanilhaMedias(ExcelJS, linhas);
       const arquivo = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       try {
-        await downloads.save({ filename: nomeArquivoDemo('ordenha360-medias-' + todayISO() + '.xlsx'), data: arquivo });
+        await downloads.save({ filename: nomeArquivoDemo('posto66-medias-' + todayISO() + '.xlsx'), data: arquivo });
       } catch (e) {
         const code = e && e.code;
         if (code === 'declined') return;
@@ -2728,7 +2894,14 @@
     return (custo - custo * aliquotaDaOrigem(origem) / 100) / divisor;
   }
   // categorias do catálogo de peças
-  const CATEGORIAS = { ordenha: 'Ordenha', resfriador: 'Resfriador', aguaquente: 'Água quente', conforto: 'Conforto animal', quimicos: 'Químicos', eletrica: 'Elétrica', outros: 'Outros' };
+  const CATEGORIAS = { ordenha: 'Ordenha', resfriador: 'Resfriador', aguaquente: 'Água quente', conforto: 'Conforto animal', quimicos: 'Químicos', aves: 'Aves', suinos: 'Suínos', eletrica: 'Elétrica', outros: 'Outros' };
+  // de que atividade é cada categoria do catálogo ("todas" aparece em Leite, Aves e Suínos)
+  const CAT_ATIVIDADE = { ordenha: 'leite', resfriador: 'leite', aguaquente: 'leite', conforto: 'leite', quimicos: 'leite', aves: 'aves', suinos: 'suinos', eletrica: 'todas', outros: 'todas' };
+  function itemNaAtividade(x, a) {
+    if (!a) return true;
+    const ia = (x && ATIV[x.atividade]) ? x.atividade : (CAT_ATIVIDADE[x && x.categoria] || 'todas');
+    return ia === 'todas' || ia === a;
+  }
   // preço de venda de um item (uma conta só no app todo):
   //  · sem preço (semPreco): 0, o app mostra "preço a definir"
   //  · tabela que já é de venda (precoFinal): o preço da tabela, sem conta
@@ -3254,7 +3427,7 @@
   function vendasFiltradas() {
     const mes = $('vendas-mes').value;
     const vendedor = $('vendas-vendedor').value;
-    return vendas.filter(v =>
+    return vendas.filter(v => daAtividade(v) &&
       (!mes || (v.data || '').startsWith(mes)) &&
       (!vendedor || (vendedor === '__sem' ? !v.criadoPor : v.criadoPor === vendedor)));
   }
@@ -3606,7 +3779,7 @@
       const arquivo = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const mes = $('vendas-mes').value;
       try {
-        await downloads.save({ filename: nomeArquivoDemo('ordenha360-vendas-' + (mes || 'todas') + '.xlsx'), data: arquivo });
+        await downloads.save({ filename: nomeArquivoDemo('posto66-vendas-' + (mes || 'todas') + '.xlsx'), data: arquivo });
       } catch (e) {
         const code = e && e.code;
         if (code === 'declined') return;
@@ -3624,7 +3797,17 @@
   });
 
   // ---- navegação ----
-  function abrirVendas() { renderResumoVendas(); pintarAbaVendas(); showView('vendas'); }
+  function abrirVendas(op = {}) {
+    // pela aba Venda da barra não tem "voltar": a aba já é o começo
+    $('back-vendas').hidden = !!op.daAba;
+    showView('vendas');
+    renderResumoVendas(); pintarAbaVendas();
+  }
+  // atalhos do topo da aba Venda
+  $('va-rapida').addEventListener('click', () => abrirVendaRapida({ voltar: 'vendas' }));
+  $('va-orc').addEventListener('click', () => abrirFormOrcamento(null, { voltarPara: 'orcamentos' }));
+  $('va-calc').addEventListener('click', () => showView('calc'));
+  $('va-mais').addEventListener('click', () => abrirSetor('comercial'));
 
   // ---- resumo do mês na tela inicial (cada bloco abre a tela dele) ----
   const MESES_NOME = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -4603,12 +4786,12 @@
   $('pp-exportar').addEventListener('click', () => {
     const p = produtores.find(x => x.id === ppId);
     if (!p) return;
-    exportarPmls([p.id], 'ordenha360-pmls-' + slug(p.nome) + '-' + todayISO() + '.xlsx', $('pp-exportar'));
+    exportarPmls([p.id], 'posto66-pmls-' + slug(p.nome) + '-' + todayISO() + '.xlsx', $('pp-exportar'));
   });
   $('pmls-exportar-todos').addEventListener('click', () => {
     const ids = produtores.filter(p => participa(p) || mesesPmls(p).length || pmlsDe(p).ultChecklistPct != null).map(p => p.id);
     if (!ids.length) { avisar('Nenhum produtor participa do PMLS ainda. Abra um produtor e marque "Participa: Sim".'); return; }
-    exportarPmls(ids, 'ordenha360-pmls-' + todayISO() + '.xlsx', $('pmls-exportar-todos'));
+    exportarPmls(ids, 'posto66-pmls-' + todayISO() + '.xlsx', $('pmls-exportar-todos'));
   });
 
 
@@ -4932,7 +5115,7 @@
         corFundo(VERDE); doc.rect(0, 0, W, 11, 'F');
         corFundo(OURO); doc.rect(0, 11, W, 0.9, 'F');
         fonte(9, 'bold'); corTexto(BRANCO);
-        doc.text('Ordenha360  ·  Relatório do produtor  ·  ' + nomeProd, M, 7.3);
+        doc.text('Auriverde Posto 66  ·  Relatório do produtor  ·  ' + nomeProd, M, 7.3);
         y = 21;
       }
       function garantir(h) { if (y + h > H - 16) { doc.addPage(); cabecalhoPequeno(); } }
@@ -5205,10 +5388,10 @@
         doc.setPage(i);
         corLinha(LINHA); doc.setLineWidth(0.3); doc.line(M, H - 11, W - M, H - 11);
         fonte(8); corTexto(SUAVE);
-        doc.text('Ordenha360 · ' + nomeProd, M, H - 6.5);
+        doc.text('Auriverde Posto 66 · ' + nomeProd, M, H - 6.5);
         doc.text('Página ' + i + ' de ' + n, W - M, H - 6.5, { align: 'right' });
       }
-      await baixarArquivo('ordenha360-relatorio-' + slug(p.nome) + '-' + todayISO() + '.pdf', doc.output('blob'), 'o PDF');
+      await baixarArquivo('posto66-relatorio-' + slug(p.nome) + '-' + todayISO() + '.pdf', doc.output('blob'), 'o PDF');
     } finally {
       btn.disabled = false;
       btn.textContent = texto;
@@ -6207,7 +6390,7 @@
       try { ExcelJS = await carregarExcelJS(); }
       catch (e) { avisar('Não consegui carregar o gerador de planilhas. Verifique a internet e tente de novo.'); return; }
       const wb = new ExcelJS.Workbook();
-      wb.creator = 'Ordenha360';
+      wb.creator = 'Auriverde Posto 66';
       const ws = wb.addWorksheet('Produtores', { views: [{ state: 'frozen', ySplit: 1 }] });
       ws.columns = CAMPOS_IMPORT.map(c => ({ header: c.t, key: c.k, width: Math.max(14, Math.min(34, c.t.length + 4)) }));
       const cab = ws.getRow(1);
@@ -6251,7 +6434,7 @@
       inst.addRow({ c: 'Importante', o: 'Quem já existe no app (mesma matrícula ou mesmo nome) é atualizado, não duplicado. Células vazias não apagam o que já está cadastrado.' });
       inst.getColumn(2).alignment = { wrapText: true, vertical: 'top' };
       const bytes = await wb.xlsx.writeBuffer();
-      await baixarArquivo('ordenha360-modelo-produtores.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o modelo');
+      await baixarArquivo('posto66-modelo-produtores.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o modelo');
     } finally {
       btn.disabled = false;
       btn.textContent = texto;
@@ -7057,7 +7240,7 @@
         return { id: u.id, nomeDaConta: (perfis[u.id] && perfis[u.id].name) || '', ...achatar(u), telefone: contatoDe(u.id).telefone || u.telefone || '', ultimoAcesso: a && a.em ? new Date(a.em) : null };
       }), ['id', 'nomeDaConta', 'apelido', 'papel', 'situacao']));
       const bytes = await gerarXlsx(ExcelJS, abas);
-      await baixarArquivo('backup-ordenha360-' + todayISO() + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o backup');
+      await baixarArquivo('backup-posto66-' + todayISO() + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o backup');
     } finally {
       btn.disabled = false;
       btn.textContent = texto;
@@ -7076,6 +7259,7 @@
       if (verArquivados && destino !== 'visitas') { $('filtro-situacao').value = ''; verArquivados = false; reentregar('produtores'); }
       if (destino === 'home') showView('home');
       else if (destino === 'comercial') abrirSetor('comercial');
+      else if (destino === 'venda') abrirVendas({ daAba: true });
       else if (destino === 'visitas') showView('produtores');
       else if (destino === 'encaminhamentos') abrirEncaminhamentos();
       else if (destino === 'mais') abrirMais();
@@ -7340,8 +7524,8 @@
       box.appendChild(b);
     });
     // com um setor só (Manutenção), o cartão de setores não tem o que escolher
-    $('mais-setores-card').hidden = box.children.length < 2;
-    $('app-versao').textContent = 'Ordenha360 · versão ' + APP_VERSAO;
+    $('mais-setores-card').hidden = true;   // Manutenção e Venda agora são abas da barra de baixo
+    $('app-versao').textContent = 'Auriverde Posto 66 · versão ' + APP_VERSAO;
     if (!$('os-rel-mes').value) $('os-rel-mes').value = mesAtualISO();
     $('mais-quem').textContent = [nomeParaSaudar(), acesso.dono ? 'Administrador (dono do app)' : nomePapel(acesso.papel)].filter(Boolean).join(' · ');
     const meus = meusSetores().map(id => SETOR[id].nome);
@@ -8786,7 +8970,7 @@
       if (podeVer('vendas')) abas.push(abaDe('Compras', vendas.filter(v => v.produtorId === pid).map(v => { const { itens, ...r } = v; if (!veCustos()) { delete r.custoTotal; delete r.lucro; delete r.margem; } return achatar({ ...r, itens: (itens || []).map(i => fmtQtd(i.quantidade) + 'x ' + i.produto).join('; ') }); }), ['data', 'valorTotal', 'itens']));
       abas.push(abaDe('Encaminhamentos', encaminhamentos.filter(e => e.produtorId === pid).map(e => { const { historico, origem, ...r } = e; return achatar({ ...r, setor: (SETOR[e.setor] || {}).nome || e.setor, origem: origem ? origem.resumo || '' : '' }); }), ['setor', 'status', 'prioridade', 'prazo', 'motivo']));
       const bytes = await gerarXlsx(ExcelJS, abas);
-      await baixarArquivo('ordenha360-produtor-' + slug(p.nome) + '-' + todayISO() + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o Excel');
+      await baixarArquivo('posto66-produtor-' + slug(p.nome) + '-' + todayISO() + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o Excel');
     } finally {
       btn.disabled = false;
       btn.textContent = texto;
@@ -9391,13 +9575,13 @@
     return {
       ...resto,
       produtorId: pid, produtorNome: p.nome || (v && v.produtorNome) || '', produtorLocal: localDoProdutor(p) || '',
-      status: statusOS(v), tipo: tipoOS(v),
+      status: statusOS(v), tipo: tipoOS(v), atividade: atividadeDe(v),
       itensRevisados: revisao && revisao.itens ? itensFeitosLabels(revisao.itens) : [],
       fotosN: (fotos || []).length, temAssinatura: !!assinatura
     };
   }
   const chaveIndice = o => JSON.stringify([Number(o.numero) || 0, statusOS(o), tipoOS(o), o.data || '', o.agendadaPara || '', o.agendadaPeriodo || '', o.agendadaHora || '', o.tecnicoId || '', Number(o.total) || 0,
-    !!o.arquivado, o.atualizadoEm || 0, o.categoria || '', (o.equipamentos || []).join(','), o.produtorNome || '']);
+    !!o.arquivado, o.atualizadoEm || 0, o.categoria || '', (o.equipamentos || []).join(','), o.produtorNome || '', o.atividade || '']);
   function iniciarOrdens() {
     assinar('ordens', (l, confiavel) => {
       ordensIndice = l;
@@ -9566,6 +9750,7 @@
   // ---------- catálogo de peças (Administração) ----------
   var pecaEditandoId = null, pcOrigem = 'dentro', pcDaTabela = null;
   function renderPecasAdmin() {
+    try { renderEquipVendaAdmin(); } catch (e) {}
     if ($('adm-sec-tabelas').open) renderTabelasAdmin();
     if ($('adm-sec-pecas').open) renderListaPecasAdmin();
   }
@@ -9863,8 +10048,32 @@
     aspersao: { nome: 'Aspersão / nebulização', ico: '💧', campos: [
       { k: 'tipoAsp', t: 'Tipo', op: ['Aspersão', 'Nebulização', 'Aspersão + nebulização'] }, { k: 'bicos', t: 'Nº de bicos', num: 1 },
       { k: 'bomba', t: 'Bomba', ph: 'Ex.: 1/2 cv, 3 bar' }] },
-    outro: { nome: 'Outro', ico: '🔧', campos: [{ k: 'descricao', t: 'Qual equipamento', ph: 'Ex.: gerador, lavadora, painel…', largo: 1 }] }
+    // aviário e granja de suínos (ativ: em que atividades o tipo aparece; sem ativ = em todas)
+    comedouro: { nome: 'Comedouro', ico: '🥣', ativ: ['aves', 'suinos'], campos: [
+      { k: 'sistema', t: 'Sistema', op: ['Automático (linha)', 'Manual'] }, { k: 'linhas', t: 'Nº de linhas', num: 1 }, { k: 'quantidade', t: 'Quantidade', num: 1 }] },
+    bebedouro: { nome: 'Bebedouro', ico: '🚰', campos: [
+      { k: 'tipoBeb', t: 'Tipo', op: ['Nipple', 'Chupeta', 'Concha', 'Pendular'] }, { k: 'linhas', t: 'Nº de linhas', num: 1 }, { k: 'quantidade', t: 'Quantidade', num: 1 }] },
+    placa: { nome: 'Placa evaporativa', ico: '🧊', ativ: ['aves'], campos: [{ k: 'area', t: 'Área (m²)', num: 1 }, { k: 'bomba', t: 'Bomba', ph: 'Ex.: 1/2 cv' }] },
+    aquecimento: { nome: 'Aquecimento', ico: '🔥', ativ: ['aves', 'suinos'], campos: [
+      { k: 'tipoAq', t: 'Tipo', op: ['Fornalha', 'Campânula', 'Aquecedor a gás', 'Escamoteador', 'Lâmpada infravermelho'] }, { k: 'quantidade', t: 'Quantidade', num: 1 }] },
+    cortina: { nome: 'Cortina', ico: '🪟', ativ: ['aves', 'suinos'], campos: [{ k: 'acionamento', t: 'Acionamento', op: ['Manual', 'Guincho', 'Motorizada'] }, { k: 'metros', t: 'Metros', num: 1 }] },
+    controlador: { nome: 'Controlador de ambiência', ico: '🎛️', ativ: ['aves', 'suinos'], campos: [{ k: 'saidas', t: 'Nº de saídas', num: 1 }] },
+    silo: { nome: 'Silo e rosca de ração', ico: '🛢️', ativ: ['aves', 'suinos'], campos: [{ k: 'capacidade', t: 'Capacidade (t)', num: 1, dec: 1 }, { k: 'rosca', t: 'Rosca / transportador', ph: 'Ex.: 30 m, motor 2 cv', largo: 1 }] },
+    gerador: { nome: 'Gerador', ico: '⚡', campos: [{ k: 'potencia', t: 'Potência (kVA)', num: 1 }, { k: 'combustivel', t: 'Combustível', op: ['Diesel', 'Gasolina', 'Gás'] }] },
+    lavadora: { nome: 'Lavadora de alta pressão', ico: '🚿', ativ: ['aves', 'suinos'], campos: [{ k: 'pressao', t: 'Pressão', ph: 'Ex.: 2.000 psi' }] },
+    outro: { nome: 'Outro', ico: '🔧', campos: [{ k: 'descricao', t: 'Qual equipamento', ph: 'Ex.: painel, motor…', largo: 1 }] }
   };
+  ['ordenhadeira', 'bomba', 'pulsadores', 'resfriador'].forEach(k => { EQ_TIPOS[k].ativ = ['leite']; });
+  // o tipo aparece para quem tem a atividade (ou é o que já está escolhido)
+  const tipoEquipNaAtividade = (k, acts) => { const a = (EQ_TIPOS[k] || {}).ativ; return !a || a.some(x => acts.includes(x)); };
+  // de que atividade é um equipamento: a do tipo (se só tiver uma) ou a do produtor
+  function atividadeDoEquip(tipo, pid) {
+    const so = (EQ_TIPOS[tipo] || {}).ativ;
+    const acts = atividadesDoProdutor(produtorPorId(pid));
+    if (so && so.length === 1) return so[0];
+    const cand = so ? acts.filter(a => so.includes(a)) : acts;
+    return cand.includes(atividadeAtual) ? atividadeAtual : (cand[0] || acts[0] || 'leite');
+  }
   function nomeEquip(e) {
     if (!e) return 'Equipamento';
     if (e.tipo === 'outro') return ((e.extras && e.extras.descricao) || 'Outro equipamento').trim();
@@ -10036,7 +10245,11 @@
     if (!podeLancar('visitas') || !currentProdutorId) return;
     eqEditandoId = e ? e.id : null;
     $('eq-titulo').textContent = e ? 'Editar equipamento' : 'Novo equipamento';
-    eqTipo = e ? (EQ_TIPOS[e.tipo] ? e.tipo : 'outro') : (tipoInicial || 'ordenhadeira');
+    // tipos de equipamento só das atividades do produtor (Leite: ordenhadeira…; Aves/Suínos: comedouro…)
+    const actsEq = atividadesDoProdutor(produtorPorId(currentProdutorId));
+    const tipoIni = tipoInicial || (actsEq.includes('leite') ? 'ordenhadeira' : actsEq[0] === 'aves' ? 'comedouro' : 'comedouro');
+    eqTipo = e ? (EQ_TIPOS[e.tipo] ? e.tipo : 'outro') : tipoIni;
+    $('eq-tipo').querySelectorAll('[data-tipo]').forEach(b => { b.hidden = !tipoEquipNaAtividade(b.dataset.tipo, actsEq) && b.dataset.tipo !== eqTipo; });
     eqExtras = e && e.extras ? { ...e.extras } : {};
     eqSituacao = e ? (e.situacao || 'funcionando') : 'funcionando';
     pintarTipoEquip();
@@ -10069,7 +10282,7 @@
     const id = eqEditandoId || novoId();
     const fotos = gravarFotosDaVisita(pid, id, 'equipamentoId');
     const dados = {
-      tipo: eqTipo, extras, marca: $('eq-marca').value.trim(), modelo: $('eq-modelo').value.trim(), serie: $('eq-serie').value.trim(),
+      tipo: eqTipo, atividade: atividadeDoEquip(eqTipo, currentProdutorId), extras, marca: $('eq-marca').value.trim(), modelo: $('eq-modelo').value.trim(), serie: $('eq-serie').value.trim(),
       instalacao: $('eq-instalacao').value || '', garantiaAte: $('eq-garantia').value || '', situacao: eqSituacao,
       foto: fotos[0] || null, obs: $('eq-obs').value.trim()
     };
@@ -10184,6 +10397,10 @@
   });
   function categoriaDoEquip(e) {
     if (!e) return null;
+    const so = ((EQ_TIPOS[e.tipo] || {}).ativ || []);
+    if (e.atividade === 'aves' || e.atividade === 'suinos') return e.atividade;
+    if (so.length && !so.includes('leite')) return so[0];
+    if (e.tipo === 'gerador') return null;
     if (e.tipo === 'resfriador') return 'resfriador';
     if (e.tipo === 'ventilador' || e.tipo === 'aspersao') return 'conforto';
     if (e.tipo === 'outro') return null;
@@ -10229,6 +10446,7 @@
     });
   })();
   function renderVisitaCatToggle() {
+    filtrarCategoriasOS($('visita-cat-toggle'), currentProdutorId, novaVisitaCategoria);
     $('visita-cat-toggle').querySelectorAll('button').forEach(btn => {
       const active = btn.dataset.cat === novaVisitaCategoria;
       btn.classList.toggle('active', active);
@@ -10444,7 +10662,8 @@
     const ativos = produtoresTodos.filter(p => naoArquivado(p) && situacaoDe(p) !== 'inativo');
     const ids = new Set(produtoresTodos.filter(naoArquivado).map(p => p.id));
     const todas = ordensIndice.filter(o => !o.arquivado && ids.has(o.produtorId));
-    const os = todas.filter(o => !tec || o.tecnicoId === tec);
+    const ativPn = $('pn-ativ').value || '';
+    const os = todas.filter(o => (!tec || o.tecnicoId === tec) && (!ativPn || atividadeDe(o) === ativPn));
     const conc = os.filter(o => statusOS(o) === 'concluida' && dentro(o.data));
     const abertas = os.filter(o => pnAbertas.includes(statusOS(o)));
     const atrasadas = abertas.filter(osAtrasada);
@@ -10457,7 +10676,7 @@
     const planos = ativos.map(p => ({ p, plano: planoDoProdutor(p, porPid[p.id] || []) }));
     const comReg = planos.filter(x => x.plano.itens.some(i => i.ultima));
     const emDia = comReg.filter(x => !x.plano.vencidas).length;
-    const vend = vendasTodas.filter(v => naoArquivado(v) && !v.cancelada && dentro(v.data) && (!tec || v.criadoPor === tec));
+    const vend = vendasTodas.filter(v => naoArquivado(v) && !v.cancelada && dentro(v.data) && (!tec || v.criadoPor === tec) && (!ativPn || atividadeDe(v) === ativPn));
     const faturamento = r2(vend.reduce((s, v) => s + (Number(v.valorTotal) || 0), 0));
     const comissao = r2(vend.reduce((s, v) => s + (Number(v.comissaoValor) || 0), 0));
     const orcs = pnOrc.filter(o => !o.arquivado && situacaoOrc(o) !== 'rascunho' && dentro(o.data) && (!tec || orcAutor(o) === tec));
@@ -10634,7 +10853,7 @@
       box.appendChild(b);
     });
   })();
-  ['pn-de', 'pn-ate', 'pn-tec'].forEach(id => $(id).addEventListener('change', renderPainel));
+  ['pn-de', 'pn-ate', 'pn-tec', 'pn-ativ'].forEach(id => $(id).addEventListener('change', renderPainel));
   $('mais-painel').addEventListener('click', abrirPainel);
   $('back-painel').addEventListener('click', () => abrirMais());
 
@@ -10654,7 +10873,7 @@
       const cT = c => doc.setTextColor(c[0], c[1], c[2]), cF = c => doc.setFillColor(c[0], c[1], c[2]), cL = c => doc.setDrawColor(c[0], c[1], c[2]);
       const fonte = (t, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(t); };
       let y = 0;
-      const cabPeq = () => { cF(MARCA); doc.rect(0, 0, W, 11, 'F'); cF(OURO); doc.rect(0, 11, W, 0.9, 'F'); fonte(9, 'bold'); cT(BRANCO); doc.text(pdfTxt('Ordenha360  ·  Painel  ·  ' + periodoTxt(d)), M, 7.3); y = 20; };
+      const cabPeq = () => { cF(MARCA); doc.rect(0, 0, W, 11, 'F'); cF(OURO); doc.rect(0, 11, W, 0.9, 'F'); fonte(9, 'bold'); cT(BRANCO); doc.text(pdfTxt('Auriverde Posto 66  ·  Painel  ·  ' + periodoTxt(d)), M, 7.3); y = 20; };
       const garantir = h => { if (y + h > H - 16) { doc.addPage(); cabPeq(); } };
       const titulo = t => { garantir(18); y += 2; fonte(11.5, 'bold'); cT(MARCA_ESC); doc.text(pdfTxt(t), M, y); cL(OURO); doc.setLineWidth(0.8); doc.line(M, y + 2, M + 14, y + 2); y += 7.5; };
       cF(MARCA); doc.rect(0, 0, W, 34, 'F');
@@ -10720,10 +10939,10 @@
         doc.setPage(i);
         cL(LINHA); doc.setLineWidth(0.3); doc.line(M, H - 11, W - M, H - 11);
         fonte(8); cT(SUAVE);
-        doc.text(pdfTxt('Ordenha360 · Painel · gerado em ' + new Date().toLocaleDateString('pt-BR')), M, H - 6.5);
+        doc.text(pdfTxt('Auriverde Posto 66 · Painel · gerado em ' + new Date().toLocaleDateString('pt-BR')), M, H - 6.5);
         doc.text('Página ' + i + ' de ' + np, W - M, H - 6.5, { align: 'right' });
       }
-      await baixarArquivo('ordenha360-painel-' + d.per.ini + '-a-' + d.per.fim + '.pdf', doc.output('blob'), 'o PDF');
+      await baixarArquivo('posto66-painel-' + d.per.ini + '-a-' + d.per.fim + '.pdf', doc.output('blob'), 'o PDF');
     } finally {
       btn.disabled = false; btn.textContent = texto;
     }
@@ -10750,7 +10969,7 @@
         { nome: 'Atenção', linhas: d.atencao.map(({ p, motivos }) => ({ nome: p.nome || '', local: localDoProdutor(p) || '', motivos: motivos.map(m => m.t).join('; ') })), colunas: [
           { titulo: 'Produtor', key: 'nome', max: 30 }, { titulo: 'Linha / cidade', key: 'local', max: 28 }, { titulo: 'O que precisa de atenção', key: 'motivos', wrap: true, max: 70 }] }
       ]);
-      await baixarArquivo('ordenha360-painel-' + d.per.ini + '-a-' + d.per.fim + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o Excel');
+      await baixarArquivo('posto66-painel-' + d.per.ini + '-a-' + d.per.fim + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o Excel');
     } finally {
       btn.disabled = false; btn.textContent = texto;
     }
@@ -10935,7 +11154,7 @@
   (function abrirPeloAviso() {
     const q = new URLSearchParams(location.search);
     const tela = q.get('abrir');
-    // "Compartilhar → Ordenha360": o Chrome manda titulo, texto e link (às vezes sem o compartilhado=1)
+    // "Compartilhar → Auriverde Posto 66": o Chrome manda titulo, texto e link (às vezes sem o compartilhado=1)
     const compartilhado = q.get('compartilhado') || q.has('texto') || q.has('titulo') || q.has('link')
       ? ['titulo', 'texto', 'link'].map(k => String(q.get(k) || '').trim()).filter(Boolean) : null;
     if (!tela && !compartilhado) return;
@@ -11271,7 +11490,7 @@
           { titulo: 'Quantidade (+ entra, − sai)', key: 'qtd', fmt: '+#,##0.###;-#,##0.###;0' }, { titulo: 'Unidade', key: 'unidade' }, { titulo: 'OS', key: 'os' },
           { titulo: 'Produtor', key: 'produtor', max: 28 }, { titulo: 'Observação / motivo', key: 'obs', wrap: true, max: 40 }, { titulo: 'Lançado por', key: 'por' }] }
       ]);
-      await baixarArquivo('ordenha360-estoque-' + slug(esNomeTec()) + '-' + mes + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o Excel');
+      await baixarArquivo('posto66-estoque-' + slug(esNomeTec()) + '-' + mes + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o Excel');
     } finally {
       btn.disabled = false; btn.textContent = texto;
     }
@@ -11382,7 +11601,7 @@
     // OS nova começa agendada para hoje; quem já vem de um fluxo (chamado, preventiva) traz a situação e o tipo
     osStatus = existing ? statusOS(existing) : (opts.status || 'agendada');
     osTipo = existing ? tipoOS(existing) : (opts.tipo || (opts.status === 'aberta' ? 'corretiva' : 'visita'));
-    novaVisitaCategoria = existing ? (existing.categoria || 'ordenha') : (opts.categoria || 'ordenha');
+    novaVisitaCategoria = existing ? (existing.categoria || 'ordenha') : (opts.categoria || categoriaDaAtividade(atividadeSugerida(currentProdutorId)));
     osUrgencia = existing ? (existing.urgencia || 'normal') : (opts.urgencia || 'normal');
     $('os-motivo').value = existing ? (existing.motivo || '') : (opts.motivo || '');
     osEquipProblema = existing ? (existing.equipamentoProblema || '') : '';
@@ -11758,6 +11977,7 @@
     preencherEquipProblema($('ch-equip'), chEquips, eqInicial || '');
   }
   function pintarChamado() {
+    filtrarCategoriasOS($('ch-cat'), chPid, chCat);
     document.querySelectorAll('#ch-urgencia button').forEach(b => b.classList.toggle('active', b.dataset.u === chUrgencia));
     document.querySelectorAll('#ch-cat button').forEach(b => {
       const on = b.dataset.cat === chCat;
@@ -11780,7 +12000,7 @@
     $('ch-prod-busca').value = '';
     $('ch-motivo').value = motivo || '';
     chUrgencia = urgencia === 'urgente' ? 'urgente' : 'normal';
-    chCat = categoria || 'ordenha';
+    chCat = categoria || categoriaDaAtividade(atividadeSugerida(produtorId));
     pintarChamado();
     $('ch-origem').hidden = !origem;
     $('ch-origem').textContent = origem || '';
@@ -11855,6 +12075,8 @@
       '<span class="os-card-prod"></span><span class="os-card-linha l1"></span><span class="os-card-txt" hidden></span>';
     b.querySelector('.os-urg').hidden = !(o.urgencia === 'urgente' && osAtiva(o));
     b.querySelector('.os-status').textContent = OS_STATUS[st];
+    // fora da aba Manutenção (que já está separada por atividade), Aves e Suínos ganham a etiqueta
+    if (voltar !== 'ordens' && atividadeDe(o) !== 'leite') b.querySelector('.os-card-topo').prepend(etiquetaAtividade(atividadeDe(o)));
     b.querySelector('.os-card-prod').textContent = o.produtorNome || 'Produtor';
     const tec = o.tecnicoId ? nomeReal(o.tecnicoId) : '';
     const l1 = [numOS(o.numero), OS_TIPOS[tipoOS(o)], CAT_LABEL[o.categoria] || ''];
@@ -11926,7 +12148,10 @@
     // o que é de hoje: aberto, e some quando está vazio
     $('hm-sec-atrasadas').hidden = !pinta('hm-atrasadas', pm.atrasadas, 3, { status: 'atrasadas' });
     $('hm-sec-hoje').hidden = !pinta('hm-hoje', ordemHoje(pm.hoje), 5, { periodo: 'hoje' }, acoesHoje);
-    $('hm-sec-chamados').hidden = !pinta('hm-chamados', pm.chamados, 3, { status: 'aberta' }, acoesChamadoHome);
+    // chamados sem data ficam junto das anotações, na lista única "Para agendar"
+    pinta('hm-chamados', pm.chamados, 5, { status: 'aberta' }, acoesChamadoHome);
+    $('hm-sec-chamados').hidden = true;
+    pintarParaAgendar();
     $('hm-tudo-certo').hidden = !!(pm.atrasadas.length || pm.hoje.length || pm.chamados.length);
     // o resto: recolhido, com o número no título; some quando é zero
     $('hm-sec-semana').hidden = !pinta('hm-semana', pm.semana, 8, {});
@@ -12002,7 +12227,7 @@
   }
   function abrirNovo() {
     const p = produtorDaFicha();
-    $('novo-agendar-sub').textContent = p ? 'Para ' + p.nome + ': dia, período e o que é' : 'Produtor, dia e período, em uma tela';
+    $('novo-agendar-sub').textContent = p ? 'Para ' + p.nome + ': agora, marcar dia ou sem data' : 'Agora, marcar dia ou sem data';
     $('novo-vr-sub').textContent = p ? 'Para ' + p.nome + ': produtos e total, numa tela' : 'Produtor, produtos e total, numa tela';
     $('novo-os-sub').textContent = p ? 'Para ' + p.nome : 'Escolha o produtor e registre o serviço';
     $('novo-chamado-sub').textContent = p ? 'Para ' + p.nome + ', para agendar' : 'Problema relatado pelo produtor, para agendar';
@@ -12183,11 +12408,14 @@
     ag = {
       pid: p ? p.id : null, os: o.os || null, fixo: !!p && o.fixo !== false,
       data: o.data || '', outra: false, periodo, hora: horaValida(o.hora) ? o.hora : '',
-      categoria: CAT_LABEL[o.categoria] ? o.categoria : 'ordenha', tipo: OS_TIPOS[o.tipo] ? o.tipo : 'visita', urgente: !!o.urgente,
+      categoria: CAT_LABEL[o.categoria] ? o.categoria : categoriaDaAtividade(atividadeSugerida(p ? p.id : null)), catTocada: !!CAT_LABEL[o.categoria],
+      tipo: OS_TIPOS[o.tipo] ? o.tipo : 'visita', urgente: !!o.urgente,
+      // Manutenção (+ Novo e aba): "Quando?" — Agora, Marcar dia ou Sem data
+      modo: o.modo === 'manutencao' && !o.os ? (o.quando || 'dia') : null,
       tecnicoId: ehAdmin() ? (o.tecnicoId || viewerId || null) : (viewerId || o.tecnicoId || null),
       extra: o.extra || {}, voltar: o.voltar || voltarDaTelaAtual(), levar: clonar((o.os && o.os.levar) || o.levar || [])
     };
-    $('ag-titulo').textContent = o.os ? 'Agendar o chamado' : 'Agendar visita';
+    $('ag-titulo').textContent = o.os ? 'Agendar o chamado' : ag.modo ? 'Manutenção' : 'Agendar visita';
     $('ag-origem').hidden = !o.origem;
     $('ag-origem').textContent = o.origem || '';
     $('ag-motivo').value = o.motivo || '';
@@ -12251,10 +12479,23 @@
     }));
     $('ag-hora').hidden = a.periodo !== 'hora';
     $('ag-hora').value = a.hora || '';
-    // o que é
+    // Manutenção: Agora / Marcar dia / Sem data
+    $('ag-modo-field').hidden = !a.modo;
+    if (a.modo) $('ag-modo').querySelectorAll('button').forEach(b => { const on = b.dataset.m === a.modo; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    const comDia = !a.modo || a.modo === 'dia';
+    $('ag-dia-field').hidden = !comDia;
+    $('ag-periodo-field').hidden = !comDia;
+    $('ag-levar-field').hidden = a.modo === 'agora';
+    $('ag-tec-field').hidden = !ehAdmin() || !comDia;
+    $('ag-detalhes').hidden = a.modo === 'agora' || a.modo === 'semdata';
+    $('ag-salvar').textContent = a.modo === 'agora' ? 'Abrir a OS' : a.modo === 'semdata' ? 'Guardar' : 'Agendar';
+    // o que é (Aves e Suínos aparecem para quem tem essas atividades)
     const cat = $('ag-cat');
     cat.innerHTML = '';
-    [['ordenha', 'Ordenha'], ['resfriador', 'Resfriador'], ['conforto', 'Conforto']].forEach(([k, t]) => chipAg(cat, t, a.categoria === k, () => { a.categoria = k; pintarAgendar(); }, CAT_COLOR[k]));
+    const actsAg = atividadesDoProdutor(p).concat(atividadeDaCategoria(a.categoria), !p || ['ordens', 'vendas'].includes(a.voltar) ? atividadeAtual : []);
+    [['ordenha', 'Ordenha'], ['resfriador', 'Resfriador'], ['conforto', 'Conforto'], ['aves', 'Aves'], ['suinos', 'Suínos']]
+      .filter(([k]) => actsAg.includes(atividadeDaCategoria(k)))
+      .forEach(([k, t]) => chipAg(cat, t, a.categoria === k, () => { a.categoria = k; a.catTocada = true; pintarAgendar(); }, CAT_COLOR[k]));
     const tp = $('ag-tipo');
     tp.innerHTML = '';
     [['visita', 'Visita'], ['preventiva', 'Preventiva'], ['corretiva', 'Corretiva'], ['instalacao', 'Instalação']].forEach(([k, t]) => chipAg(tp, t, a.tipo === k, () => { a.tipo = k; pintarAgendar(); }));
@@ -12267,6 +12508,38 @@
   $('ag-hora').addEventListener('change', () => { if (!ag) return; ag.hora = $('ag-hora').value || ''; pintarAgendar(); });
   $('ag-urgente').addEventListener('click', () => { if (!ag) return; ag.urgente = !ag.urgente; pintarAgendar(); });
   $('ag-cancelar').addEventListener('click', () => { ag = null; $('modal-agendar').hidden = true; });
+  $('ag-modo').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { if (!ag) return; ag.modo = b.dataset.m; pintarAgendar(); }));
+  // Manutenção "Agora": abre a OS completa, já em andamento; "Sem data": vira chamado em "Para agendar"
+  async function agSalvarManutencao(a) {
+    const p = a.pid ? produtorPorId(a.pid) : null;
+    if (!p) { avisar('Escolha o produtor.'); return true; }
+    const motivo = $('ag-motivo').value.trim();
+    if (a.modo === 'agora') {
+      ag = null;
+      $('modal-agendar').hidden = true;
+      abrirNovaOSDoProdutor(p.id, a.voltar, { status: 'andamento', tipo: a.tipo, categoria: a.categoria, motivo, urgencia: a.urgente ? 'urgente' : 'normal',
+        agendadaPara: todayISO(), tecnicoId: viewerId || null });
+      return true;
+    }
+    if (a.modo === 'semdata') {
+      if (!motivo) { avisar('Escreva o que é (o que o produtor relatou).').then(() => $('ag-motivo').focus()); return true; }
+      const agora = Date.now(), id = novoId();
+      const doc = {
+        numero: proximoNumeroOS(), status: 'aberta', tipo: a.tipo === 'visita' ? 'corretiva' : a.tipo, categoria: a.categoria, data: todayISO(),
+        motivo, urgencia: a.urgente ? 'urgente' : 'normal', equipamentoProblema: null, equipamentos: [], equipamentosNomes: {},
+        pecas: [], totalPecas: 0, maoDeObra: 0, total: 0, fotos: [], levar: limparLevar(a.levar),
+        criadoPor: viewerId || null, criadoEm: agora, historico: [{ acao: 'abriu', status: 'aberta', por: viewerId || null, em: agora }]
+      };
+      const r = await gravarOS(p.id, id, doc);
+      if (r && r.recusado) return true;
+      registrarAtividade('abriu', 'os', id, (p.nome || '') + ' · ' + numOS(doc.numero), doc.urgencia === 'urgente' ? 'urgente' : '');
+      ag = null;
+      $('modal-agendar').hidden = true;
+      avisoRapido('Guardado em "Para agendar": ' + numOS(doc.numero) + ' · ' + p.nome + '.');
+      return true;
+    }
+    return false;
+  }
 
   // produtor: busca, com os 5 últimos atendidos no topo
   function ultimosAtendidos(n) {
@@ -12293,7 +12566,12 @@
       it.querySelector('.picker-nome').textContent = p.nome;
       it.querySelector('.picker-sub').textContent = localDoProdutor(p) || 'Sem linha/cidade cadastrada';
       it.addEventListener('mousedown', e => e.preventDefault());
-      it.addEventListener('click', () => { if (!ag) return; ag.pid = p.id; input.value = p.nome; lista.hidden = true; input.blur(); });
+      it.addEventListener('click', () => {
+        if (!ag) return;
+        ag.pid = p.id; input.value = p.nome; lista.hidden = true; input.blur();
+        if (!ag.catTocada) ag.categoria = categoriaDaAtividade(atividadeSugerida(p.id));
+        pintarAgendar();
+      });
       lista.appendChild(it);
     };
     if (recentes.length) {
@@ -12306,6 +12584,19 @@
       const v = document.createElement('div'); v.className = 'picker-vazio';
       v.textContent = produtores.length ? 'Nenhum produtor com esse nome.' : 'Nenhum produtor cadastrado ainda.';
       lista.appendChild(v);
+    }
+    // não achou? cadastra ali mesmo (nome, WhatsApp, cidade e atividades) e segue
+    const digitado = input.value.trim();
+    if (digitado && !todos && podeLancar('produtores')) {
+      const n = document.createElement('div');
+      n.setAttribute('role', 'button'); n.tabIndex = 0; n.className = 'picker-item novo';
+      n.textContent = '+ Cadastrar "' + digitado + '"';
+      n.addEventListener('mousedown', e => e.preventDefault());
+      n.addEventListener('click', () => {
+        lista.hidden = true;
+        abrirCadastroRapido(digitado, (id, nome) => { if (!ag) return; ag.pid = id; input.value = nome; if (!ag.catTocada) ag.categoria = categoriaDaAtividade(atividadeSugerida(id)); pintarAgendar(); });
+      });
+      lista.appendChild(n);
     }
     lista.hidden = false;
   }
@@ -12340,6 +12631,7 @@
     };
   }
   $('ag-salvar').addEventListener('click', async () => {
+    if (ag && ag.modo && ag.modo !== 'dia') { await agSalvarManutencao(ag); return; }
     const c = camposDaJanela();
     if (!c) return;
     if (c.erro) { avisar(c.erro); return; }
@@ -12439,7 +12731,7 @@
   $('novo-agendar').addEventListener('click', () => {
     const p = produtorDaFicha();
     fecharNovo();
-    abrirAgendar(p ? { produtorId: p.id, fixo: true, voltar: fichaVoltarPara } : {});
+    abrirAgendar(p ? { produtorId: p.id, fixo: true, voltar: fichaVoltarPara, modo: 'manutencao' } : { modo: 'manutencao' });
   });
   $('produtor-agendar').addEventListener('click', () => {
     if (currentProdutorId) abrirAgendar({ produtorId: currentProdutorId, fixo: true, voltar: fichaVoltarPara });
@@ -12801,12 +13093,23 @@
   })();
 
   // ---------- lista "Para agendar" ----------
+  // "Para agendar": anotações + chamados sem data (os chamados vêm do Início da Manutenção)
+  function pintarParaAgendar() {
+    const card = $('an-lista-card');
+    if (!card) return;
+    const slot = $('an-chamados-slot'), ch = $('hm-chamados');
+    if (ch && slot && ch.parentNode !== slot) slot.appendChild(ch);
+    const nAn = podeAnotar() ? anotacoesAbertas().length : 0;
+    let nCh = 0;
+    try { nCh = focoManutencao() ? painelManut().chamados.length : 0; } catch (e) {}
+    card.hidden = !(nAn + nCh);
+    $('an-lista-n').textContent = String(nAn + nCh);
+  }
   function renderListaAnotacoes() {
     const card = $('an-lista-card');
     if (!card) return;
     const l = podeAnotar() ? anotacoesAbertas() : [];
-    card.hidden = !l.length;
-    $('an-lista-n').textContent = String(l.length);
+    pintarParaAgendar();
     const box = $('an-lista');
     box.innerHTML = '';
     l.forEach(an => {
@@ -13281,12 +13584,18 @@
   // "Mais opções" abre o formulário completo da venda com os mesmos itens. Grava como venda (origem 'rapida').
   // =====================================================
   var vr = null;
-  montarPickerProdutor({ inputId: 'vr-prod-busca', listaId: 'vr-prod-lista', get: () => (vr ? vr.pid : null), set: id => { if (vr) vr.pid = id; } });
+  montarPickerProdutor({ inputId: 'vr-prod-busca', listaId: 'vr-prod-lista', get: () => (vr ? vr.pid : null), set: id => {
+    if (!vr) return;
+    vr.pid = id;
+    if (id && !vr.ativTocada && vr.ativ) vr.ativ.set(atividadeSugerida(id));   // a atividade do produtor escolhido
+  } });
   function abrirVendaRapida(o = {}) {
     if (!podeLancar('vendas')) { avisar('Você não tem permissão para registrar vendas.'); return; }
     const p = o.produtorId ? produtorPorId(o.produtorId) : null;
     vr = { pid: p ? p.id : null, fixo: !!p, itens: (o.itens || []).map(i => ({ ...i })), origem: o.origem || 'rapida', avisos: o.avisos || [],
       voltar: o.voltar || voltarDaTelaAtual(), titulo: o.titulo || 'Venda rápida', repeteDe: o.repeteDe || null };
+    vr.ativTocada = !!o.atividade;
+    vr.ativ = campoUmaAtividade($('vr-ativ'), o.atividade || atividadeSugerida(vr.pid), () => { if (vr) vr.ativTocada = true; });
     $('vr-titulo').textContent = vr.titulo;
     $('vr-prod-busca').value = '';
     $('vr-salvar').disabled = false;
@@ -13334,6 +13643,16 @@
         const pin = sub.querySelector('.vr-preco');
         pin.addEventListener('change', () => { const v = r2(parseMoney(pin.value)); if (v > 0) { it.precoUnit = v; it.precoManual = true; pintarVendaRapida(); } });
       } else sub.textContent = fmt(it.precoUnit) + ' cada' + (it.unidade && it.unidade !== 'un' ? ' (' + it.unidade + ')' : '');
+      if (it.equipSugerido) {
+        // equipamento: entra no cadastro do produtor (dá para desmarcar)
+        const lb = document.createElement('label');
+        lb.className = 'vr-equip';
+        lb.innerHTML = '<input type="checkbox"><span>Vai para o cadastro do produtor</span>';
+        const ck = lb.querySelector('input');
+        ck.checked = ehItemEquip(it);
+        ck.addEventListener('change', () => { it.tipoItem = ck.checked ? 'equipamento' : 'produto'; });
+        row.querySelector('.vr-item-txt').appendChild(lb);
+      }
       const n = row.querySelector('.vr-n');
       n.value = fmtQtd(it.quantidade);
       n.setAttribute('aria-label', 'Quantidade de ' + (it.produto || 'item'));
@@ -13357,7 +13676,7 @@
     }
     const ja = vr.itens.find(i => !i.avulsaRapida && ((i.catId && i.catId === x.id) || (x.pecaId && i.pecaId === x.pecaId)));
     if (ja) ja.quantidade = r3((Number(ja.quantidade) || 0) + 1);
-    else vr.itens.push(itemDoCatalogo(x));
+    else vr.itens.push(comoEquipSeFor(itemDoCatalogo(x), x, vr.ativ ? vr.ativ.get() : atividadeAtual));
     pintarVendaRapida();
   } }));
   // a venda no formato de sempre: à vista, comissão padrão e data de hoje
@@ -13386,8 +13705,17 @@
     vr = null;
     const p = produtorPorId(o.pid);
     const id = novoId();
-    const registro = registroVendaRapida(o.pid, o.itens, o.origem, o.repeteDe ? { repeteDe: o.repeteDe } : {});
-    gravar('set', 'vendas/' + id, registro);
+    acertarQtdEquip(o.itens);
+    const registro = registroVendaRapida(o.pid, o.itens, o.origem, { ...(o.repeteDe ? { repeteDe: o.repeteDe } : {}), atividade: o.ativ ? o.ativ.get() : atividadeSugerida(o.pid) });
+    // equipamento vendido: entra no cadastro do produtor (o mesmo caminho do formulário completo da venda)
+    const temEquip = registro.itens.some(ehItemEquip);
+    if (temEquip) {
+      integAntesDeGravar(registro, null).then(plano => {
+        gravar('set', 'vendas/' + id, registro);
+        const criadas = integDepoisDeGravar(id, registro, plano);
+        if (criadas.length || plano.criar.length) avisoRapido(plural(plano.criar.length, 'equipamento foi', 'equipamentos foram') + ' para o cadastro de ' + ((p && p.nome) || 'o produtor') + '.');
+      }).catch(e => { console.error(e); gravar('set', 'vendas/' + id, registro); });
+    } else gravar('set', 'vendas/' + id, registro);
     registrarAtividade('criou', 'venda', id, ((p && p.nome) || '') + ' · ' + fmt(registro.valorTotal), o.repeteDe ? 'repetiu o pedido' : 'venda rápida');
     $('modal-vr').hidden = true;
     avisoRapido(numVenda(registro.numero) + ' registrada: ' + fmt(registro.valorTotal) + '.');
@@ -13757,10 +14085,10 @@
     } else if (instEhIPhone()) {
       box.appendChild(instPasso('#i-share', 'Toque em <b>Compartilhar</b> (o quadrado com a seta para cima, embaixo da tela).'));
       box.appendChild(instPasso('#i-circle-plus', 'Role a lista e toque em <b>Adicionar à Tela de Início</b>.'));
-      box.appendChild(instPasso('#i-check', 'Toque em <b>Adicionar</b>. O Ordenha360 aparece na tela do celular, como os outros aplicativos.'));
+      box.appendChild(instPasso('#i-check', 'Toque em <b>Adicionar</b>. O Auriverde Posto 66 aparece na tela do celular, como os outros aplicativos.'));
       dica('Com o app instalado, os avisos também funcionam no iPhone (iOS 16.4 ou mais novo).');
     } else if (deferredPrompt) {
-      box.appendChild(instPasso('#i-smartphone', 'O Ordenha360 fica na tela do celular, abre direto e funciona sem internet.'));
+      box.appendChild(instPasso('#i-smartphone', 'O Auriverde Posto 66 fica na tela do celular, abre direto e funciona sem internet.'));
       box.appendChild(instBotao('Instalar app', 'add-record-btn inst-btn', async () => {
         const p = deferredPrompt;
         if (!p) return;
@@ -13773,7 +14101,7 @@
     } else if (instEhAndroid()) {
       box.appendChild(instPasso('<b class="inst-menu">⋮</b>', 'No Chrome, toque no menu <b>⋮</b> (no canto de cima, à direita).'));
       box.appendChild(instPasso('#i-smartphone', 'Toque em <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>).'));
-      box.appendChild(instPasso('#i-check', 'Confirme. O Ordenha360 aparece na tela do celular, como os outros aplicativos.'));
+      box.appendChild(instPasso('#i-check', 'Confirme. O Auriverde Posto 66 aparece na tela do celular, como os outros aplicativos.'));
       dica('Se não aparecer, abra este link no Chrome.');
     } else {
       box.appendChild(instPasso('#i-smartphone', 'Abra este endereço no celular: <b class="inst-link"></b>'));
@@ -13807,7 +14135,7 @@
     setTimeout(tentar, 2000);
   })();
 
-  // ---------- atalhos do ícone (segurar o ícone no Android) e "Compartilhar → Ordenha360" ----------
+  // ---------- atalhos do ícone (segurar o ícone no Android) e "Compartilhar → Auriverde Posto 66" ----------
   // o texto compartilhado (ex.: a mensagem do produtor no WhatsApp) entra no "Anotar" e já mostra o que foi entendido
   function receberCompartilhado(partes) {
     const vistos = [];
@@ -13908,7 +14236,7 @@
   // O preço de cada grupo sai da mesma conta da Calculadora: (custo − ICMS da origem) ÷ divisor,
   // com divisor = (80 − margem) ÷ 100. O orçamento sai no modelo de planilha
   // (modelos/orcamento.xlsx): em Excel é a própria planilha preenchida; em PDF, o mesmo desenho.
-  const MODELO_ORCAMENTO = 'modelos/orcamento.xlsx';
+  const MODELO_ORCAMENTO = 'modelos/orcamento-auriverde.xlsx';
   const LINHAS_MODELO = 16; // linhas de itens do modelo (20 a 35)
   let ordemaxAtual = null, omOrigem = 'fora', omItens = 'resumido';
   const arredOm = n => Math.round(n * 100) / 100;
@@ -14138,9 +14466,12 @@
     const meio = (s, x1, x2, y, tam, neg) => { fonte(tam, neg); T(s, (x1 + x2) / 2, y, { align: 'center' }); };
     const valor = n => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const faixa = (txt, y1, y2) => { doc.setFillColor(...VERDE); doc.rect(6.2, y1, 197.4, y2 - y1, 'F'); doc.setTextColor(255, 255, 255); fonte(12, true); T(txt, 9, y2 - 1.5); doc.setTextColor(0, 0, 0); };
-    // moldura e título (o modelo não leva nome nem logo da empresa)
+    // moldura, logo e título (Auriverde Posto 66)
     doc.setDrawColor(0); doc.setLineWidth(0.4); doc.rect(4.8, 5.1, 199.7, 236.2);
-    meio('ORÇAMENTO', 4.8, 204.5, 15.6, 15, true);
+    const logo = logoParaPdf();
+    if (logo) doc.addImage(logo, 'PNG', 9, 7, 53, 14.1);
+    meio('COOPERATIVA REGIONAL AURIVERDE · POSTO 66', 64, 204.5, 11.5, 10.5, true);
+    meio('ORÇAMENTO', 64, 204.5, 19, 13, true);
     doc.setLineWidth(0.4); doc.line(4.8, 22.3, 204.5, 22.3);
     // data e responsável
     fonte(9.5); T('Data:', 6.6, 30.6);
@@ -14193,7 +14524,7 @@
     // validade e assinaturas
     fonte(9); T('Obs: Valores válidos por ' + d.validade + ' dias, contados a partir da assinatura do Orçamento.', 13, 197.2);
     T('Após este período, os reajustes nos valores dos itens serão repassados ao produtor.', 13, 201.6);
-    meio(maiusc(d.responsavel), 20, 94, 227.4, 9.5, true); meio('Responsável', 20, 94, 232, 9.5);
+    meio(maiusc(d.responsavel), 20, 94, 227.4, 9.5, true); meio('Auriverde Posto 66', 20, 94, 232, 9.5);
     meio(maiusc(d.produtor), 100, 175, 227.4, 9.5, true); meio('Produtor', 100, 175, 232, 9.5);
     return doc.output('blob');
   }
@@ -14270,6 +14601,7 @@
   function orcVisiveis() {
     if (!podeVer('vendas')) return [];
     let l = orcamentosTodos.filter(naoArquivado);
+    if (document.body.dataset.view === 'vendas') l = l.filter(daAtividade);   // na aba Venda: só a atividade escolhida
     if (acesso.soProprias && !ehAdmin()) l = l.filter(o => orcAutor(o) === viewerId);
     return l.slice().sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')) || (b.criadoEm || b.em || 0) - (a.criadoEm || a.em || 0));
   }
@@ -15307,6 +15639,8 @@
     aguaquente: ['Aquecedores', 'Boilers', 'Peças'],
     quimicos: ['Detergentes', 'Sanitizantes', 'Pré e pós-dipping', 'Outros'],
     eletrica: ['Motores', 'Comandos', 'Cabos', 'Outros'],
+    aves: ['Comedouros', 'Bebedouros', 'Exaustores', 'Nebulização', 'Placa evaporativa', 'Aquecimento', 'Cortinas', 'Controladores', 'Silos e roscas', 'Geradores', 'Outros'],
+    suinos: ['Comedouros', 'Bebedouros', 'Ventiladores', 'Nebulização', 'Cortinas', 'Aquecimento', 'Lavadoras', 'Silos e roscas', 'Geradores', 'Outros'],
     outros: ['Outros']
   };
   const REGRAS_TIPO_PADRAO = [
@@ -15339,7 +15673,17 @@
     ['Pré e pós-dipping', 'dipping, pré dipping, pós dipping, iodo, selante'],
     ['Motores', 'motor'],
     ['Comandos', 'contator, disjuntor, comando, chave, inversor, relé, partida, botoeira'],
-    ['Cabos', 'cabo, fio']
+    ['Cabos', 'cabo, fio'],
+    ['Comedouros', 'comedouro, prato, calha de ração'],
+    ['Exaustores', 'exaustor'],
+    ['Nebulização', 'nebuliz, nebulizador, bico nebulizador'],
+    ['Placa evaporativa', 'placa evaporativa, painel evaporativo, pad cooling, celulose'],
+    ['Aquecimento', 'aquecedor, campânula, campanula, fornalha, escamoteador, infravermelho, aquecimento'],
+    ['Cortinas', 'cortina, guincho, catraca'],
+    ['Controladores', 'controlador, painel de ambiência, ambiencia, clp'],
+    ['Silos e roscas', 'silo, rosca, helicoide, transportador'],
+    ['Geradores', 'gerador'],
+    ['Lavadoras', 'lavadora, alta pressão, lava jato']
   ].map(([tipo, p]) => ({ tipo, palavras: p.split(',').map(s => s.trim()).filter(Boolean) }));
   // texto com espaço nas pontas, sem acento e sem sinais: a palavra da regra casa no começo de uma palavra
   const normTipo = s => ' ' + normalizarBusca(s).replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
@@ -15530,7 +15874,7 @@
   function buscarCatalogo(f = {}) {
     const itens = (catCache && catCache.itens) || [];
     const termos = normalizarBusca(String(f.texto || '').trim()).split(/\s+/).filter(Boolean);
-    return itens.filter(x => (!f.categoria || x.categoria === f.categoria) && (!f.marca || x.marca === f.marca) &&
+    return itens.filter(x => (!f.categoria || x.categoria === f.categoria) && (!f.marca || x.marca === f.marca) && itemNaAtividade(x, f.atividade) &&
       (!f.semPreco || x.semPreco) && termos.every(t => x.busca.includes(t)));
   }
   // o que vai no campo Produto: a descrição, com o código entre parênteses
@@ -15607,6 +15951,9 @@
     const memCat = lerAbaCat(ctOnde());
     ctCat = ctOpts.categoria || (memCat && CATEGORIAS[memCat.cat] ? memCat.cat : ''); ctMarca = '';
     ctTipo = (memCat && memCat.tipo) || CT_MU;
+    // atividade do catálogo: a da venda/OS aberta ou a das abas; dá para trocar ali mesmo
+    const ativForm = ctOpts.atividade || (typeof vr !== 'undefined' && vr && !$('modal-vr').hidden && vr.ativ ? vr.ativ.get() : null);
+    ctAtivCampo = campoUmaAtividade($('ct-ativ'), ativForm || atividadeAtual, () => { ctCat = ''; renderCatalogo(); $('ct-lista').scrollTop = 0; });
     $('ct-titulo').textContent = ctOpts.titulo || (ctOpts.onde === 'os' || ctOpts.onde === 'estoque' ? 'Adicionar peça' : 'Catálogo de produtos');
     $('ct-busca').value = '';
     $('ct-cats').innerHTML = '';
@@ -15623,6 +15970,8 @@
     if (t !== ctToken || $('modal-cat').hidden) return;
     renderCatalogo();
   }
+  var ctAtivCampo = null;
+  const ctAtiv = () => (ctAtivCampo ? ctAtivCampo.get() : atividadeAtual);
   function fecharCatalogo() { ctToken++; $('modal-cat').hidden = true; }
   function linhaCatalogo(x) {
     const b = document.createElement('button');
@@ -15645,12 +15994,13 @@
   function renderCatalogo() {
     if (!catCache) return;
     const texto = $('ct-busca').value.trim();
-    const achados = buscarCatalogo({ texto });
+    const achados = buscarCatalogo({ texto, atividade: ctAtiv() });
+    if (ctCat && !catCache.itens.some(x => x.categoria === ctCat && itemNaAtividade(x, ctAtiv()))) ctCat = '';
     // 1ª linha: chips por categoria, com quantos itens a busca acha em cada uma
     const chips = $('ct-cats');
     chips.innerHTML = '';
     [['', 'Todas']].concat(Object.entries(CATEGORIAS)).forEach(([k, nome]) => {
-      if (k && !catCache.itens.some(x => x.categoria === k)) return;
+      if (k && !catCache.itens.some(x => x.categoria === k && itemNaAtividade(x, ctAtiv()))) return;
       const n = k ? achados.filter(x => x.categoria === k).length : achados.length;
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'flt-chip' + (ctCat === k ? ' on' : '');
@@ -15667,7 +16017,7 @@
     [['', 'Todas as marcas']].concat(marcas.map(m => [m, m])).forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); });
     sel.value = ctMarca;
     $('ct-marca-campo').hidden = marcas.length < 2;
-    const lista = buscarCatalogo({ texto, categoria: ctCat, marca: ctMarca });
+    const lista = buscarCatalogo({ texto, categoria: ctCat, marca: ctMarca, atividade: ctAtiv() });
     const box = $('ct-lista');
     box.innerHTML = '';
     const secao = (titulo, itens) => {
@@ -15933,6 +16283,7 @@
     const termo = normalizarBusca($('os-busca').value.trim());
     const per = periodoOS();
     return osVisiveis().filter(o => {
+      if (!daAtividade(o)) return false;
       const st = statusOS(o);
       if (osFiltro.status === 'ativas' && !osAtiva(o)) return false;
       if (osFiltro.status === 'atrasadas' && !osAtrasada(o)) return false;
@@ -15972,7 +16323,7 @@
     const nFiltros = [osFiltro.status !== 'ativas', !!osFiltro.tipo, !!$('os-f-tecnico').value, !!osFiltro.periodo].filter(Boolean).length;
     $('os-filtros-n').textContent = String(nFiltros);
     $('os-filtros-n').hidden = !nFiltros;
-    const todas = osVisiveis();
+    const todas = osVisiveis().filter(daAtividade);
     const ab = todas.filter(osAtiva).length;
     $('os-sub').textContent = todas.length ? plural(todas.length, 'ordem de serviço', 'ordens de serviço') + ' · ' + plural(ab, 'em aberto', 'em aberto') : '';
     renderAgendaSemana(todas);
@@ -16097,7 +16448,7 @@
           { titulo: 'Início', key: 'inicio' }, { titulo: 'Fim', key: 'fim' }, { titulo: 'Horas', key: 'horas', fmt: '0.00', soma: true }, { titulo: 'Km', key: 'km', fmt: '#,##0.0', soma: true },
           { titulo: 'Peças (R$)', key: 'pecas', fmt: XLSX_MOEDA, soma: true }, { titulo: 'Mão de obra (R$)', key: 'maoDeObra', fmt: XLSX_MOEDA, soma: true }, { titulo: 'Total (R$)', key: 'total', fmt: XLSX_MOEDA, soma: true }] }
       ]);
-      await baixarArquivo('ordenha360-manutencao-' + mes + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o relatório');
+      await baixarArquivo('posto66-manutencao-' + mes + '.xlsx', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'o relatório');
     } finally {
       btn.disabled = false; btn.textContent = texto;
     }
@@ -16139,7 +16490,7 @@
       const fonte = (t, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(t); };
       const num = numOS(v.numero);
       let y = 0;
-      const cabPeq = () => { cF(VERDE); doc.rect(0, 0, W, 11, 'F'); cF(OURO); doc.rect(0, 11, W, 0.9, 'F'); fonte(9, 'bold'); cT(BRANCO); doc.text(pdfTxt('Ordenha360  ·  ' + num + '  ·  ' + (p.nome || '')), M, 7.3); y = 20; };
+      const cabPeq = () => { cF(VERDE); doc.rect(0, 0, W, 11, 'F'); cF(OURO); doc.rect(0, 11, W, 0.9, 'F'); fonte(9, 'bold'); cT(BRANCO); doc.text(pdfTxt('Auriverde Posto 66  ·  ' + num + '  ·  ' + (p.nome || '')), M, 7.3); y = 20; };
       const garantir = h => { if (y + h > H - 16) { doc.addPage(); cabPeq(); } };
       const titulo = t => { garantir(16); y += 2; const ic = iconeTitulo(t); if (ic) { try { doc.addImage(ic, 'PNG', M, y - 3.7, 4.5, 4.5); } catch (e) {} } fonte(11.5, 'bold'); cT(VERDE_ESC); doc.text(pdfTxt(t), ic ? M + 6.3 : M, y); cL(OURO); doc.setLineWidth(0.8); doc.line(M, y + 2, M + 14, y + 2); y += 7.5; };
       const paragrafo = (t, o = {}) => { const tam = o.tam || 10; fonte(tam, o.estilo); cT(o.cor || TINTA); doc.splitTextToSize(pdfTxt(t), o.largura || LARG).forEach(l => { garantir(tam * 0.45); doc.text(l, o.x || M, y); y += tam * 0.43; }); y += o.depois == null ? 1.5 : o.depois; };
@@ -16264,10 +16615,10 @@
         doc.setPage(i);
         cL(LINHA); doc.setLineWidth(0.3); doc.line(M, H - 11, W - M, H - 11);
         fonte(8); cT(SUAVE);
-        doc.text(pdfTxt('Ordenha360 · ' + num + ' · gerado em ' + new Date().toLocaleDateString('pt-BR')), M, H - 6.5);
+        doc.text(pdfTxt('Auriverde Posto 66 · ' + num + ' · gerado em ' + new Date().toLocaleDateString('pt-BR')), M, H - 6.5);
         doc.text('Página ' + i + ' de ' + n, W - M, H - 6.5, { align: 'right' });
       }
-      const nome = 'ordenha360-' + num.replace(' ', '-').toLowerCase() + '-' + slug(p.nome) + '.pdf';
+      const nome = 'posto66-' + num.replace(' ', '-').toLowerCase() + '-' + slug(p.nome) + '.pdf';
       const blob = doc.output('blob');
       osPdfAtual = { blob, nome, v, p };
       mostrarPdfOS();
@@ -16421,7 +16772,7 @@
       const fonte = (tm, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(tm); };
       const num = numOS(v.numero);
       let y = 0;
-      const cabPeq = () => { cF(MARCA); doc.rect(0, 0, W, 11, 'F'); cF(OURO); doc.rect(0, 11, W, 0.9, 'F'); fonte(9, 'bold'); cT(BRANCO); doc.text(pdfTxt('Ordenha360  ·  Relatório do teste  ·  ' + num + '  ·  ' + (p.nome || '')), M, 7.3); y = 20; };
+      const cabPeq = () => { cF(MARCA); doc.rect(0, 0, W, 11, 'F'); cF(OURO); doc.rect(0, 11, W, 0.9, 'F'); fonte(9, 'bold'); cT(BRANCO); doc.text(pdfTxt('Auriverde Posto 66  ·  Relatório do teste  ·  ' + num + '  ·  ' + (p.nome || '')), M, 7.3); y = 20; };
       const garantir = h => { if (y + h > H - 16) { doc.addPage(); cabPeq(); } };
       const titulo = tx => { garantir(16); y += 2; fonte(11.5, 'bold'); cT(MARCA_ESC); doc.text(pdfTxt(tx), M, y); cL(OURO); doc.setLineWidth(0.8); doc.line(M, y + 2, M + 14, y + 2); y += 7.5; };
       const paragrafo = (tx, o = {}) => { const tam = o.tam || 10; fonte(tam, o.estilo); cT(o.cor || TINTA); doc.splitTextToSize(pdfTxt(tx), o.largura || LARG - (o.x ? o.x - M : 0)).forEach(l => { garantir(tam * 0.45); doc.text(l, o.x || M, y); y += tam * 0.43; }); y += o.depois == null ? 1.5 : o.depois; };
@@ -16546,10 +16897,10 @@
         doc.setPage(i);
         cL(LINHA); doc.setLineWidth(0.3); doc.line(M, H - 11, W - M, H - 11);
         fonte(8); cT(SUAVE);
-        doc.text(pdfTxt('Ordenha360 · Relatório do teste · ' + num + ' · gerado em ' + new Date().toLocaleDateString('pt-BR')), M, H - 6.5);
+        doc.text(pdfTxt('Auriverde Posto 66 · Relatório do teste · ' + num + ' · gerado em ' + new Date().toLocaleDateString('pt-BR')), M, H - 6.5);
         doc.text('Página ' + i + ' de ' + np, W - M, H - 6.5, { align: 'right' });
       }
-      const nome = 'ordenha360-teste-' + num.replace(' ', '-').toLowerCase() + '-' + slug(p.nome) + '.pdf';
+      const nome = 'posto66-teste-' + num.replace(' ', '-').toLowerCase() + '-' + slug(p.nome) + '.pdf';
       const primeiro = (p.nome || '').trim().split(/\s+/)[0];
       osPdfAtual = { blob: doc.output('blob'), nome, v, p, titulo: 'Relatório do teste · ' + num,
         msg: 'Olá' + (primeiro ? ' ' + primeiro : '') + '! Segue o relatório do teste da ordenhadeira (' + num + ', ' + fmtDate(v.data) + '): ' + resumoISOTxt(n).toLowerCase() + '. Qualquer dúvida, estou à disposição.' };
@@ -19966,9 +20317,9 @@
 
   // ---------- barra fina no topo das telas internas ----------
   const TITULO_TELA = {
-    admin: 'Administração', setor: () => (SETOR[setorAberto] || {}).nome || 'Setor', preventivas: 'Plano preventivo', calctec: 'Calculadoras técnicas', estoque: 'Estoque', painel: 'Painel', ordens: 'Ordens de serviço',
+    admin: 'Administração', setor: () => (SETOR[setorAberto] || {}).nome || 'Setor', preventivas: 'Plano preventivo', calctec: 'Calculadoras técnicas', estoque: 'Estoque', painel: 'Painel', ordens: 'Manutenção',
     mais: 'Mais', encaminhamentos: 'Tarefas', calc: () => modoCliente ? 'Calculadora de preço' : 'Calculadora de margem', historico: 'Histórico de cálculos', produtores: 'Produtores',
-    rota: 'Rota do dia', produtor: 'Produtor', vendas: 'Vendas', 'venda-form': 'Registrar venda', venda: 'Venda', orcamento: 'Orçamento', leite: 'Média de leite',
+    rota: 'Rota do dia', produtor: 'Produtor', vendas: 'Venda', 'venda-form': 'Registrar venda', venda: 'Venda', orcamento: 'Orçamento', leite: 'Média de leite',
     medias: 'Médias de leite', pmls: 'Mais Leite Saudável'
   };
   const ACAO_TELA = {
@@ -19987,6 +20338,7 @@
     const t = TITULO_TELA[nome];
     $('topo-titulo').textContent = typeof t === 'function' ? t() : (t || '');
     topoVoltarAlvo = tela ? tela.querySelector(':scope > .back-btn') : null;
+    if (topoVoltarAlvo && topoVoltarAlvo.hidden) topoVoltarAlvo = null;   // aberta pela aba da barra: sem voltar
     $('topo-voltar').hidden = !topoVoltarAlvo;
     const a = ACAO_TELA[nome];
     topoAcaoAlvo = a ? $(a.alvo) : null;
@@ -19995,6 +20347,7 @@
     if (mostrarAcao) $('topo-acao').setAttribute('aria-label', a.rotulo);
   }
   $('topo-voltar').addEventListener('click', () => { if (topoVoltarAlvo) topoVoltarAlvo.click(); });
+  $('mais-produtores').addEventListener('click', () => showView('produtores'));
   $('topo-acao').addEventListener('click', () => { if (topoAcaoAlvo) topoAcaoAlvo.click(); });
 
   // ---------- Modo cliente: o olho do topo ----------
@@ -20158,7 +20511,8 @@
     const cand = [
       { nome: 'Preventiva', ic: 'calendar-check', cor: 'var(--s-manutencao)', ok: podeVer('visitas'), fn: () => { pvFiltro = 'proximas'; abrirPreventivas('home'); } },
       { nome: 'Rota do dia', ic: 'route', cor: 'var(--accent-txt)', ok: podeVer('produtores'), fn: () => abrirRota() },
-      { nome: 'Vendas', ic: 'shopping-bag', cor: 'var(--s-comercial)', ok: !setoresNaTela && podeVerSetor('comercial'), fn: () => abrirSetor('comercial') },
+      // Vendas virou aba da barra: no lugar, a lista de produtores (que saiu da barra)
+      { nome: 'Produtores', ic: 'users', cor: 'var(--s-comercial)', ok: podeVer('produtores'), fn: () => showView('produtores') },
       { nome: 'Qualidade', ic: 'milk', cor: 'var(--s-qualidade)', ok: !setoresNaTela && podeVerSetor('qualidade'), fn: () => abrirSetor('qualidade') },
       { nome: 'Veterinária', ic: 'stethoscope', cor: 'var(--s-veterinaria)', ok: !setoresNaTela && podeVerSetor('veterinaria'), fn: () => abrirSetor('veterinaria') },
       { nome: 'Nutrição', ic: 'wheat', cor: 'var(--s-nutricao)', ok: !setoresNaTela && podeVerSetor('nutricao'), fn: () => abrirSetor('nutricao') }
@@ -20880,6 +21234,7 @@
     const box = bloco.querySelector('.ap-escolha');
     if (!box) return;
     if (DEMO_ATIVO && adminReal()) { integMontarEntrarComo(bloco); return; }
+    if (!AREA_PRODUTOR_LIGADA) { apModo = 'tecnico'; box.hidden = true; return; }   // sem "Sou produtor": entra direto
     const sub = bloco.querySelector('.entrada-sub');
     if (sub) sub.textContent = 'Como você quer entrar?';
     const OPCOES = [
@@ -21565,6 +21920,103 @@
   try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) {}
   function itEl(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
 
+  // ---------- equipamento vendido vai para o cadastro do produtor ----------
+  // Peças do catálogo destes tipos viram "Equipamento" na venda (config/equipVenda muda a lista).
+  const EQUIP_VENDA_PADRAO = ['Ventiladores', 'Exaustores', 'Bomba de vácuo', 'Pulsadores', 'Unidade final', 'Aquecedores', 'Boilers', 'Bebedouros',
+    'Comedouros', 'Placa evaporativa', 'Aquecimento', 'Cortinas', 'Controladores', 'Silos e roscas', 'Geradores', 'Lavadoras'];
+  const TIPO_PECA_EQUIP = { Ventiladores: 'ventilador', Exaustores: 'ventilador', 'Bomba de vácuo': 'bomba', Pulsadores: 'pulsadores', Bebedouros: 'bebedouro',
+    Comedouros: 'comedouro', 'Placa evaporativa': 'placa', Aquecimento: 'aquecimento', Cortinas: 'cortina', Controladores: 'controlador', 'Silos e roscas': 'silo',
+    Geradores: 'gerador', Lavadoras: 'lavadora' };
+  var equipVendaTipos = EQUIP_VENDA_PADRAO.slice(), equipVendaDoc = null;
+  function aplicarEquipVenda(doc) {
+    equipVendaDoc = doc && Array.isArray(doc.tipos) ? doc : null;
+    equipVendaTipos = equipVendaDoc ? doc.tipos.slice() : EQUIP_VENDA_PADRAO.slice();
+    if (!$('view-admin').hidden) { try { renderEquipVendaAdmin(); } catch (e) {} }
+  }
+  function tipoPecaDoItem(i) { return tipoPorRegra(i.categoria || categoriaPorPalavra(i.produto || ''), i.produto || ''); }
+  // item da venda que é equipamento: marca o item e já preenche o cadastro (instalado na data da venda)
+  function comoEquipSeFor(item, x, atividade) {
+    const tipoPeca = (x && x.tipo) || tipoPecaDoItem(item);
+    if (!equipVendaTipos.includes(tipoPeca)) return item;
+    const tipo = TIPO_PECA_EQUIP[tipoPeca] || 'outro';
+    const extras = tipo === 'outro' ? { descricao: item.produto || '' } : {};
+    return { ...item, equipSugerido: true, tipoItem: 'equipamento',
+      equip: { tipo, marca: (x && x.marca) || item.marcaNome || '', modelo: item.produto || '', serie: '', garantiaMeses: null, extras, instalar: false, atividade } };
+  }
+  // quantidade do equipamento acompanha a do item da venda
+  function acertarQtdEquip(itens) {
+    itens.forEach(i => { if (ehItemEquip(i) && i.equip && tipoTemQtd(i.equip.tipo)) i.equip.extras = { ...(i.equip.extras || {}), quantidade: Number(i.quantidade) || 1 }; });
+  }
+  // Administração: quais tipos de peça são equipamento
+  function renderEquipVendaAdmin() {
+    const box = $('adm-equip-tipos');
+    if (!box) return;
+    box.innerHTML = '';
+    const todos = [];
+    Object.keys(CATEGORIAS).forEach(k => (TIPOS_PECA[k] || []).forEach(t => { if (t !== 'Outros' && t !== 'Peças' && !todos.includes(t)) todos.push(t); }));
+    todos.forEach(t => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const on = equipVendaTipos.includes(t);
+      b.className = 'flt-chip' + (on ? ' on' : '');
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.textContent = t;
+      b.addEventListener('click', () => { equipVendaTipos = on ? equipVendaTipos.filter(x => x !== t) : equipVendaTipos.concat(t); renderEquipVendaAdmin(); });
+      box.appendChild(b);
+    });
+    renderEquipAntigos();
+  }
+  $('adm-equip-salvar').addEventListener('click', async () => {
+    const r = await gravar('set', 'config/equipVenda', { tipos: equipVendaTipos.slice(), por: viewerId || null, em: Date.now() });
+    avisoRapido(r && r.recusado ? 'Só o Administrador muda esta lista.' : 'Lista de equipamentos salva.');
+  });
+  $('adm-equip-padrao').addEventListener('click', () => { equipVendaTipos = EQUIP_VENDA_PADRAO.slice(); renderEquipVendaAdmin(); });
+  // vendas antigas: itens de equipamento que não foram para o cadastro (nada é criado sozinho)
+  var equipAntigosFeitos = {};
+  function itensEquipAntigos() {
+    const out = [];
+    (vendasTodas || []).filter(v => !v.cancelada && !v.arquivado && v.produtorId).forEach(v => (v.itens || []).forEach((i, n) => {
+      if (ehItemEquip(i)) return;
+      const chave = v.id + ':' + n;
+      if (equipAntigosFeitos[chave]) return;
+      if (!equipVendaTipos.includes(tipoPecaDoItem(i))) return;
+      out.push({ v, i, n, chave });
+    }));
+    return out.sort((a, b) => String(b.v.data || '').localeCompare(String(a.v.data || '')));
+  }
+  function renderEquipAntigos() {
+    const box = $('adm-equip-antigos');
+    if (!box) return;
+    box.innerHTML = '';
+    const l = itensEquipAntigos();
+    if (!l.length) { box.appendChild(itEl('div', 'campo-dica', 'Nenhum: tudo o que foi vendido já está no cadastro.')); return; }
+    l.slice(0, 60).forEach(x => {
+      const row = itEl('div', 'pe-item');
+      const txt = itEl('span', 'pe-item-txt');
+      txt.appendChild(itEl('span', 'pe-item-desc', (x.i.produto || 'Item') + (Number(x.i.quantidade) > 1 ? ' (' + fmtQtd(x.i.quantidade) + ')' : '')));
+      txt.appendChild(itEl('span', 'pe-item-cod', nomeProdutorPid(x.v.produtorId) + ' · ' + numVenda(x.v.numero) + ' · ' + fmtDate(x.v.data)));
+      row.appendChild(txt);
+      const b = itEl('button', 'bloco-editar', '+ Cadastro');
+      b.type = 'button';
+      b.addEventListener('click', async () => {
+        const it = comoEquipSeFor({ ...x.i }, null, atividadeDe(x.v)) ;
+        const e = equipDoItem(it.equip ? it : { equip: { tipo: 'outro', extras: { descricao: x.i.produto || '' } } });
+        const eid = novoId();
+        await gravar('set', 'produtores/' + x.v.produtorId + '/equipamentos/' + eid, {
+          tipo: e.tipo, atividade: atividadeDe(x.v), extras: tipoTemQtd(e.tipo) ? { ...e.extras, quantidade: Number(x.i.quantidade) || 1 } : e.extras,
+          marca: e.marca, modelo: e.modelo, serie: '', instalacao: x.v.data || '', garantiaAte: '', situacao: 'funcionando', foto: null, obs: '',
+          compradoEm: x.v.data || '', vendaId: x.v.id, vendaNumero: x.v.numero || null, criadoPor: viewerId || null, criadoEm: Date.now()
+        });
+        equipAntigosFeitos[x.chave] = true;
+        gravar('set', 'config/equipAntigos', { feitos: { ...equipAntigosFeitos }, em: Date.now() });
+        avisoRapido('Foi para o cadastro de ' + nomeProdutorPid(x.v.produtorId) + '.');
+        renderEquipAntigos();
+      });
+      row.appendChild(b);
+      box.appendChild(row);
+    });
+  }
+
   // ---------- venda: item "Produto/peça" ou "Equipamento" ----------
   const ITEM_EQUIP_PADRAO = () => ({ tipo: 'ordenhadeira', marca: '', modelo: '', serie: '', garantiaMeses: null, extras: {}, instalar: true });
   const ehItemEquip = i => !!i && i.tipoItem === 'equipamento';
@@ -21906,7 +22358,8 @@
     const eid = item.equipamentoId;
     const g = garantiaCalc(e.garantiaMeses, registro.data, '');
     const dados = {
-      tipo: e.tipo, extras: e.extras, marca: e.marca, modelo: e.modelo, serie: e.serie,
+      tipo: e.tipo, atividade: (item.equip && ATIV[item.equip.atividade]) ? item.equip.atividade : (ATIV[registro.atividade] ? registro.atividade : atividadeDoEquip(e.tipo, pid)),
+      extras: e.extras, marca: e.marca, modelo: e.modelo, serie: e.serie,
       instalacao: e.instalar ? '' : registro.data, garantiaAte: g ? g.garantiaAte : '', garantiaMeses: e.garantiaMeses, garantiaDesde: g ? g.garantiaDesde : null,
       situacao: e.instalar ? 'aguardando' : 'funcionando', foto: null, obs: '',
       compradoEm: registro.data, vendaId, vendaNumero: registro.numero, osInstalacaoId: e.instalar ? item.osInstalacaoId : null,
@@ -22309,7 +22762,7 @@
   var demoComo = null, acessoReal = null;
   const DEMO_COMO = [
     { id: 'admin', nome: 'Administrador', sub: 'Tudo, inclusive a Administração', ic: 'shield-check', cor: 'var(--ink)' },
-    { id: 'manutencao', nome: 'Manutenção', ic: 'wrench', cor: 'var(--s-manutencao)' },
+    { id: 'manutencao', nome: 'Técnico', sub: 'Manutenção e vendas, como um técnico da equipe', ic: 'wrench', cor: 'var(--s-manutencao)' },
     { id: 'veterinaria', nome: 'Veterinária', ic: 'stethoscope', cor: 'var(--s-veterinaria)' },
     { id: 'qualidade', nome: 'Qualidade do leite', ic: 'milk', cor: 'var(--s-qualidade)' },
     { id: 'nutricao', nome: 'Nutrição', ic: 'wheat', cor: 'var(--s-nutricao)' },
@@ -22324,10 +22777,12 @@
     const papel = setorId === 'comercial' ? 'vendedor' : 'tecnico';
     const P = PAPEIS[papel];
     const perm = {};
+    // o técnico também vende: na demonstração, "Técnico" leva Manutenção e Vendas juntas
+    const setores = setorId === 'manutencao' && !setorDesligado('comercial') ? ['manutencao', 'comercial'] : [setorId];
     MODULOS.forEach(([k]) => { perm[k] = 0; });
     MODULOS_GERAIS.forEach(k => { perm[k] = P.perm[k] || 0; });
-    SETOR[setorId].modulos.forEach(k => { perm[k] = P.perm[k] > 0 ? P.perm[k] : P.nivelSetor; });
-    return { estado: 'ativo', admin: false, dono: false, papel, perm, soProprias: !!P.soProprias, apelido: (real && real.apelido) || '', setores: [setorId], demoComo: setorId };
+    setores.forEach(sid => SETOR[sid].modulos.forEach(k => { perm[k] = P.perm[k] > 0 ? P.perm[k] : P.nivelSetor; }));
+    return { estado: 'ativo', admin: false, dono: false, papel, perm, soProprias: !!P.soProprias, apelido: (real && real.apelido) || '', setores, demoComo: setorId };
   }
   function integAcessoDemo(a) {
     acessoReal = a;
@@ -22345,7 +22800,8 @@
     box.setAttribute('aria-label', 'Entrar como');
     box.innerHTML = '<div class="ap-como-tit">Entrar como:</div><div class="ap-como-grade"></div>';
     const grade = box.querySelector('.ap-como-grade');
-    DEMO_COMO.filter(c => !(SETOR[c.id] && setorDesligado(c.id))).forEach(c => {
+    // técnicos também vendem: "Técnico" já leva Manutenção e Vendas, então Vendas sozinho não aparece
+    DEMO_COMO.filter(c => !(SETOR[c.id] && setorDesligado(c.id)) && c.id !== 'comercial' && !(c.id === 'produtor' && !AREA_PRODUTOR_LIGADA)).forEach(c => {
       const b = itEl('button', 'ap-como-op' + (c.id === 'admin' ? ' largo' : ''));
       b.type = 'button';
       b.dataset.como = c.id;
@@ -22452,7 +22908,7 @@
     raiz.setAttribute('aria-label', 'Tela do setor · Manutenção');
     const topo = itEl('div', 'tv-topo');
     const marca = itEl('div', 'tv-marca');
-    marca.append(itEl('span', '', 'Ordenha360'), itEl('span', 'tv-marca-setor', ' · Manutenção'));
+    marca.append(itEl('span', '', 'Auriverde Posto 66'), itEl('span', 'tv-marca-setor', ' · Manutenção'));
     const relogio = itEl('div', 'tv-relogio');
     const hora = itEl('div', 'tv-hora'), data = itEl('div', 'tv-data');
     relogio.append(hora, data);
@@ -22788,7 +23244,8 @@
   }
   const tvTec = id => id ? (nomeReal(id) || 'Técnico') : 'sem técnico';
   // técnico antes do motivo: se a linha for comprida, quem se corta é o motivo, nunca o técnico
-  const tvDet = o => tvTec(o.tecnicoId) + ' · ' + tvOque(o);
+  // a atividade vai escrita em cada linha da tela (Leite, Aves ou Suínos)
+  const tvDet = o => (ATIV[atividadeDe(o)] || ATIV.leite).nome + ' · ' + tvTec(o.tecnicoId) + ' · ' + tvOque(o);
   function tvLocal(pid) { const p = produtorPorId(pid); return (p && p.linha) || ''; }
   function tvDiasDesde(ms) { return ms ? -diasAte(isoDeData(new Date(ms))) : null; }
   function tvAbertoHa(ms) {
