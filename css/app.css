@@ -3441,7 +3441,7 @@
   .hj-acoes .os-acao { display: inline-flex; align-items: center; justify-content: center; min-width: 0; padding: 8px 4px; text-decoration: none; white-space: nowrap; }
 
   /* Marcar retorno */
-  .rt-sub { margin: -8px 0 14px; }
+  .leite-ficha-sub.rt-sub { margin: -8px 0 14px; }
   .rt-chips .os-chip { min-height: 44px; }
   .rt-data-linha { display: flex; gap: 8px; margin-top: 10px; }
   .rt-data-linha input { flex: 1; min-width: 0; }
@@ -3747,7 +3747,6 @@
     .os-assin-linha { left: 28px; right: 28px; bottom: 24%; }
     .os-assin-guia { bottom: calc(24% - 26px); }
     .os-assin-img img { max-height: 120px; }
-    #vr-qtd { margin: 2px 0 0; }
   }
 
   /* tablet deitado: lista à esquerda (rola sozinha) e a ficha à direita */

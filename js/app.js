@@ -8,7 +8,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.11';
+  const APP_VERSAO = '2026.11.28.12';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -16104,6 +16104,14 @@
   });
 
   // ---------- PDF da OS + WhatsApp ----------
+  // a assinatura cabe inteira no espaço dela, sem achatar (a do celular é mais alta que a do tablet)
+  function pdfAssinatura(doc, img, x, y, w, h) {
+    try {
+      const im = doc.getImageProperties(img);
+      const k = Math.min(w / im.width, h / im.height);
+      doc.addImage(img, 'PNG', x + (w - im.width * k) / 2, y + h - im.height * k, im.width * k, im.height * k, 'assinatura', 'FAST');
+    } catch (e) {}
+  }
   var osPdfAtual = null;
   async function gerarPdfOS(v, pid, btn, opts = {}) {
     const p = produtoresTodos.find(x => x.id === pid);
@@ -16241,7 +16249,7 @@
       garantir(40);
       y += 4;
       const aw = (LARG - 12) / 2;
-      if (v.assinatura) { try { doc.addImage(v.assinatura, 'PNG', M + 2, y, aw - 4, (aw - 4) * 0.3, 'assinatura', 'FAST'); } catch (e) {} }
+      if (v.assinatura) pdfAssinatura(doc, v.assinatura, M + 2, y, aw - 4, (aw - 4) * 0.3);
       const ly = y + (aw - 4) * 0.3 + 2;
       cL(SUAVE); doc.setLineWidth(0.3); doc.line(M, ly, M + aw, ly); doc.line(M + aw + 12, ly, W - M, ly);
       fonte(8.5, 'bold'); cT(TINTA);
@@ -16523,7 +16531,7 @@
         garantir(40);
         y += 4;
         const aw = (LARG - 12) / 2;
-        if (v.assinatura) { try { doc.addImage(v.assinatura, 'PNG', M + 2, y, aw - 4, (aw - 4) * 0.3, 'assinatura', 'FAST'); } catch (e) {} }
+        if (v.assinatura) pdfAssinatura(doc, v.assinatura, M + 2, y, aw - 4, (aw - 4) * 0.3);
         const ly = y + (aw - 4) * 0.3 + 2;
         cL(SUAVE); doc.setLineWidth(0.3); doc.line(M, ly, M + aw, ly); doc.line(M + aw + 12, ly, W - M, ly);
         fonte(8.5, 'bold'); cT(TINTA);
