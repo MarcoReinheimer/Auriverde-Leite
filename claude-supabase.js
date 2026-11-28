@@ -57,6 +57,11 @@
     return r ? r.data : null;
   }
 
+  // Tela do setor (./?tv): um monitor ligado semanas seguidas, sem ninguém mexer
+  const MODO_TV = /[?&]tv(=|&|$)/.test(location.search);
+  // nela, uma busca presa na internet não pode segurar as próximas
+  const comPrazoTv = (p) => (!MODO_TV ? p : Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('demorou demais')), 30000))]));
+
   // ================= login =================
   let sessao = null;
   let resolverSessao;
@@ -99,7 +104,8 @@
     let s = null;
     try { const { data } = await sb.auth.getSession(); s = data && data.session; } catch (e) {}
     if (emRecuperacao) { mostrarLogin('nova-senha'); return; }
-    if (!s && !navigator.onLine) s = sessaoGuardada();
+    // na Tela do setor vale também com o Wi-Fi ligado e a internet caída: se o login tivesse acabado de verdade, não estaria mais guardado
+    if (!s && (!navigator.onLine || MODO_TV)) s = sessaoGuardada();
     if (s) aoTerSessao(s);
     else mostrarLogin('entrar');
   }
@@ -131,6 +137,14 @@
   #av-login .av-rodape{text-align:center;color:var(--ink-soft,#566673);font-size:12.5px;margin-top:16px}
   #av-sair{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);z-index:60;padding:9px 14px;border:1px solid var(--line,#DFE6EB);border-radius:999px;background:var(--surface,#fff);color:var(--ink-soft,#566673);font:600 13px var(--fonte,'IBM Plex Sans',system-ui,sans-serif);cursor:pointer}
   body:not([data-view="entrada"]) #av-sair{display:none}
+  #av-login.av-tv{display:flex;padding:0;background:#0B1117;color:#EEF3F6}
+  #av-login.av-tv[hidden]{display:none}
+  #av-login.av-tv .av-topo,#av-login.av-tv .av-box{display:none}
+  #av-login .av-desc{display:none}
+  #av-login.av-tv .av-desc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.5vh;padding:4vw;text-align:center}
+  #av-login .av-desc-tit{font-size:6vw;font-weight:700;line-height:1.1}
+  #av-login .av-desc-sub{font-size:3vw;color:#A3B3BF}
+  #av-login .av-desc-btn{margin-top:2vh;padding:.5em 1.6em;border:none;border-radius:14px;background:#157A6E;color:#fff;font:inherit;font-size:max(20px,2.6vw);font-weight:700;cursor:pointer}
   `;
   let caixa = null;
   function montar() {
@@ -242,9 +256,33 @@
       if (b) b.disabled = false;
     }
   }
+  // Tela do setor sem login: aviso grande com o botão Entrar (o formulário volta a ser o aviso depois de 3 minutos parado)
+  let tvForm = false, tvVolta = null;
+  function mostrarDesconectada() {
+    montar();
+    caixa.hidden = false;
+    caixa.classList.add('av-tv');
+    if (caixa.querySelector('.av-desc')) return;
+    const d = document.createElement('div');
+    d.className = 'av-desc';
+    const el = (tag, cls, txt) => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; d.appendChild(e); return e; };
+    el('div', 'av-desc-tit', 'Tela desconectada');
+    el('div', 'av-desc-sub', 'Entre de novo com o usuário da tela');
+    const b = el('button', 'av-desc-btn', 'Entrar');
+    b.type = 'button';
+    b.addEventListener('click', () => { tvForm = true; esperarForm(); mostrarLogin('entrar'); });
+    caixa.appendChild(d);
+    caixa.addEventListener('input', esperarForm);
+  }
+  function esperarForm() {
+    clearTimeout(tvVolta);
+    if (MODO_TV && tvForm) tvVolta = setTimeout(() => { tvForm = false; if (!sessao) mostrarLogin('entrar'); }, 180000);
+  }
   function mostrarLogin(tela) {
     const pronto = () => {
+      if (MODO_TV && tela === 'entrar' && !tvForm) { mostrarDesconectada(); return; }
       montar();
+      caixa.classList.remove('av-tv');
       caixa.hidden = false;
       const card = caixa.querySelector('#av-card');
       card.innerHTML = TELAS[tela]();
@@ -318,7 +356,7 @@
       const pagina = 500;
       const todos = new Map();
       for (let de = 0; ; de += pagina) {
-        const linhas = await exec(sb.from('docs').select('path,dados').eq('colecao', colecao).order('path').range(de, de + pagina - 1));
+        const linhas = await exec(comPrazoTv(sb.from('docs').select('path,dados').eq('colecao', colecao).order('path').range(de, de + pagina - 1)));
         (linhas || []).forEach((l) => todos.set(l.path, l.dados));
         if (!linhas || linhas.length < pagina) break;
       }

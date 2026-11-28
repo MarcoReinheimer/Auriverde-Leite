@@ -8,7 +8,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.7';
+  const APP_VERSAO = '2026.11.28.8';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -350,7 +350,8 @@
         }, (err) => {
           desligar = null;
           const code = err && err.code;
-          if (vivo && code !== 'revoked' && code !== 'invalid_argument') timer = setTimeout(ligar, 10000);
+          // a Tela do setor fica semanas ligada: mesmo recusada (login renovando), tenta de novo daqui a 1 minuto
+          if (vivo && code !== 'revoked' && (code !== 'invalid_argument' || MODO_TV)) timer = setTimeout(ligar, code === 'invalid_argument' ? 60000 : 10000);
         });
       } catch (e) {}
     };
@@ -20478,6 +20479,8 @@
 
     // Ivo Mattei: pulsadores novos e óleo da bomba trocados pela venda (o plano preventivo conta daí)
     prodDocs.dp4.prevManual = { 'reparo-pulsador': d(-25), 'oleo-bomba': d(-25) };
+    // uma troca vencida e uma vencendo nos próximos dias
+    prodDocs.dp6.prevManual = { 'mangueira-longa': addMonthsISO(d(-20), -12), 'filtro-reguladora': addMonthsISO(d(8), -6) };
     prodDocs.dp4.prevManualVenda = { 'reparo-pulsador': { vendaId: 'dv3', numero: 3, data: d(-25) }, 'oleo-bomba': { vendaId: 'dv3', numero: 3, data: d(-25) } };
 
     // ordens de serviço dos últimos 6 meses (e as próximas)
@@ -20564,6 +20567,22 @@
       motivo: 'Instalação: Ventilador / exaustor Casp Ventilador 1,20 m (Venda nº 4).', equipamentos: ['edp5v2'], origem: 'venda', vendaId: 'dv4', vendaNumero: 4, vendaData: d(-9),
       equipamentoInstalarId: 'edp5v2', garantiaMeses: 12, historico: hist([['criou', 'aberta', -9], ['agendou', 'agendada', -8]], eu), criadoPor: eu, criadoEm: em(-9) });
 
+    // Tela do setor (TV): uma OS atrasada, visitas de hoje (uma já feita) e as de amanhã com a lista "Levar"
+    OS('dp6', 'do63', { status: 'agendada', tipo: 'corretiva', categoria: 'resfriador', data: d(-6), agendadaPara: d(-3), agendadaPeriodo: 'manha', tecnicoId: tec(1),
+      motivo: 'Trocar o termostato do resfriador', equipamentos: ['edp6r'], equipamentoProblema: 'edp6r', historico: hist([['criou', 'agendada', -6]], eu), criadoPor: eu, criadoEm: em(-6) });
+    OS('dp1', 'do14', concluida(0, 0, { tipo: 'visita', categoria: 'resfriador', motivo: 'Conferir a temperatura do leite', equipamentos: ['edp1r'], agendadaPara: d(0), agendadaHora: '08:30',
+      descricao: 'Temperatura conferida, resfriador limpo e regulado.', temperaturaLeite: 3.8 }));
+    OS('dp4', 'do43', { status: 'agendada', tipo: 'corretiva', categoria: 'ordenha', data: d(-2), agendadaPara: d(0), agendadaHora: '14:00', tecnicoId: tec(1),
+      motivo: 'Vácuo oscilando na ordenha da tarde', equipamentos: ['edp4o'], equipamentoProblema: 'edp4o', historico: hist([['criou', 'agendada', -2]], eu), criadoPor: eu, criadoEm: em(-2) });
+    OS('dp3', 'do34', { status: 'agendada', tipo: 'preventiva', categoria: 'ordenha', data: d(-5), agendadaPara: d(1), agendadaHora: '08:00', tecnicoId: tec(0),
+      motivo: 'Troca preventiva das teteiras', equipamentos: ['edp3o'], componentesTrocados: ['teteira-borracha'],
+      levar: [{ pecaId: null, catId: null, descricao: 'Jogo de teteiras de borracha', qtd: 4 }, { pecaId: null, catId: null, descricao: 'Mangueira curta de leite (m)', qtd: 6 }],
+      historico: hist([['criou', 'agendada', -5]], eu), criadoPor: eu, criadoEm: em(-5) });
+    OS('dp5', 'do55', { status: 'agendada', tipo: 'corretiva', categoria: 'ordenha', data: d(-1), agendadaPara: d(1), agendadaPeriodo: 'tarde', tecnicoId: tec(1),
+      motivo: 'Pulsador batendo fora do ritmo', equipamentos: ['edp5o'], equipamentoProblema: 'edp5o', levar: [{ pecaId: null, catId: null, descricao: 'Reparo de pulsador', qtd: 2 }],
+      historico: hist([['criou', 'agendada', -1]], eu), criadoPor: eu, criadoEm: em(-1) });
+    put('demo_anotacoes/da1', { texto: 'Passar no Ivo Mattei para ver o vazamento da bomba de vácuo', criadoPor: eu, criadoEm: em(-1), situacao: 'aberta', osId: null });
+
     // numeração pela data, fotos e assinaturas
     lista.sort((a, b) => (a.o.data || '').localeCompare(b.o.data || '') || (a.o.criadoEm || 0) - (b.o.criadoEm || 0));
     let n = 0;
@@ -20633,6 +20652,7 @@
     enc('dn2', 'dp5', 'nutricao', 'Vacas do lote de alta perdendo condição corporal no calor: revisar a dieta.', 'normal', 'aberto', -6);
     enc('dn3', 'dp2', 'manutencao', 'Casos de mastite depois da ordenha da tarde: conferir a pulsação.', 'urgente', 'andamento', -9,
       { iniciadoPor: eu, iniciadoEm: em(-8), historico: [{ acao: 'criou', por: eu, em: em(-9) }, { acao: 'iniciou', por: eu, em: em(-8) }] });
+    enc('dn5', 'dp6', 'manutencao', 'Conferir a regulagem do vácuo: a CCS subiu nos últimos dois meses.', 'normal', 'aberto', -7, { prazo: d(-1) });
     enc('dn4', 'dp1', 'qualidade', 'Coletar amostra da água da sala de ordenha para análise.', 'normal', 'resolvido', -20,
       { resposta: 'Amostra coletada e enviada ao laboratório. Resultado dentro do padrão.', resolvidoPor: eu, resolvidoEm: em(-15),
         historico: [{ acao: 'criou', por: eu, em: em(-20) }, { acao: 'resolveu', por: eu, em: em(-15) }] });
@@ -22119,7 +22139,8 @@
     { id: 'qualidade', nome: 'Qualidade do leite', ic: 'milk', cor: 'var(--s-qualidade)' },
     { id: 'nutricao', nome: 'Nutrição', ic: 'wheat', cor: 'var(--s-nutricao)' },
     { id: 'comercial', nome: 'Vendas', ic: 'shopping-bag', cor: 'var(--s-comercial)' },
-    { id: 'produtor', nome: 'Produtor', sub: 'A área do produtor, simulando um da lista', ic: 'tractor', cor: 'var(--accent-txt)' }
+    { id: 'produtor', nome: 'Produtor', sub: 'A área do produtor, simulando um da lista', ic: 'tractor', cor: 'var(--accent-txt)' },
+    { id: 'tela', nome: 'Tela do setor (TV)', sub: 'A tela do monitor da Manutenção. Para sair, volte ou aperte Esc', ic: 'monitor', cor: 'var(--s-manutencao)' }
   ];
   const demoComoInfo = id => DEMO_COMO.find(x => x.id === id) || null;
   function adminReal() { const a = acessoReal || acesso; return !!(a && a.estado === 'ativo' && a.admin); }
@@ -22168,6 +22189,7 @@
   }
   function integEntrarComo(id) {
     if (!DEMO_ATIVO || !adminReal() || !demoComoInfo(id)) return;
+    if (id === 'tela') { location.href = './?tv'; return; }   // a tela abre no endereço dela e não grava nada
     clearTimeout(timerEntrada);
     entrouNestaSessao = true;
     gravarLS(chaveEntrou(), Date.now());
@@ -22233,6 +22255,7 @@
   }
   function tvFaixaDoDia(dt) { const w = dt.getDay(); return w === 0 ? tvCfg.horario.domingo : w === 6 ? tvCfg.horario.sabado : tvCfg.horario.semana; }
   function tvNoHorario(dt) {
+    if (DEMO_ATIVO) return true;   // na demonstração a tela aparece a qualquer hora
     const f = tvFaixaDoDia(dt);
     if (!f) return false;
     const m = dt.getHours() * 60 + dt.getMinutes();
@@ -22304,7 +22327,7 @@
     setInterval(tvTique, 1000);
     window.addEventListener('resize', () => { tvEl.raiz.style.setProperty('--u', tvU() + 'px'); tvAgendarRender(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { tvTravaPedidaEm = 0; tvTique(); } });
-    window.addEventListener('online', tvTique);
+    window.addEventListener('online', () => { tvTique(); tvBuscarDeNovo(); });
     window.addEventListener('offline', tvTique);
     // o navegador só deixa entrar em tela cheia com um toque ou uma tecla (ou com o Chrome em modo quiosque)
     const cheia = () => { try { if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); } catch (e) {} };
@@ -22347,7 +22370,7 @@
     const chegou = (colecao, confiavel) => {
       const doBancoMesmo = confiavel && !!dbRef;
       if (doBancoMesmo || lerLS(ESPELHO_PREFIXO + colecao, null) !== null) tvProntas.add(colecao);
-      if (doBancoMesmo) tvMarcarAtualizado();
+      if (doBancoMesmo && !tvBuscando) tvMarcarAtualizado();   // na busca de 5 em 5 minutos só marca no fim, se veio tudo
       tvAgendarRender();
     };
     assinar('produtores', (l, c) => { produtoresTodos = l; produtores = l.filter(naoArquivado); chegou('produtores', c); });
@@ -22374,7 +22397,8 @@
   function tvPintarAtualizado() {
     if (!tvEl) return;
     const t = tvAtualizadoEm, hojeMesmo = t && new Date(t).toDateString() === new Date().toDateString();
-    tvEl.atual.textContent = !t ? 'Buscando os dados…' : hojeMesmo ? 'Atualizado às ' + tvHoraTxt(t) : 'Atualizado em ' + ddmmISO(isoDeData(new Date(t))) + ' às ' + tvHoraTxt(t);
+    tvEl.atual.textContent = (DEMO_ATIVO ? 'Demonstração · ' : '') +
+      (!t ? 'Buscando os dados…' : hojeMesmo ? 'Atualizado às ' + tvHoraTxt(t) : 'Atualizado em ' + ddmmISO(isoDeData(new Date(t))) + ' às ' + tvHoraTxt(t));
     const semNet = !navigator.onLine;
     const parado = semNet || !t || Date.now() - t > TV_PARADO_MS;
     // logo depois de abrir, espera 1 minuto pelos dados antes de acusar
@@ -22384,6 +22408,10 @@
   function tvTique() {
     if (!tvEl) return;
     const agora = new Date(), min = tvHoraTxt(agora.getTime()), virou = min !== tvMinuto;
+    // o notebook dormiu e acordou: busca os dados na hora (e não conta o sono como travamento)
+    if (tvUltimoTique && agora - tvUltimoTique > 90000) { tvUltimoOk = agora.getTime(); tvBuscaEm = 0; }
+    tvUltimoTique = agora.getTime();
+    tvCuidar(agora);
     if (virou) {
       tvMinuto = min;
       tvEl.hora.textContent = min;
@@ -22410,6 +22438,7 @@
     tvTimerTroca = null;
     if (noite) { tvSoltarTrava(); tvMoverHoraNoite(); return; }
     tvTravaPedidaEm = 0;
+    tvUltimoOk = Date.now();
     tvPedirTrava();
     tvAgendarRender();
   }
@@ -22429,6 +22458,78 @@
     } catch (e) { tvTrava = null; }
   }
   function tvSoltarTrava() { const t = tvTrava; tvTrava = null; if (t) { try { t.release(); } catch (e) {} } }
+
+  // ---------- aguentar semanas ligada ----------
+  // Além do tempo real: busca tudo de novo a cada 5 minutos, recarrega 1 vez por dia de madrugada,
+  // recarrega quando sai versão nova do app e quando a tela trava.
+  const TV_BUSCA_MS = 5 * 60000, TV_RECARGA_KEY = 'auriverde_tv_recarga';
+  var tvBuscando = false, tvBuscaEm = Date.now(), tvUltimoTique = 0, tvConferindo = false, tvTentarEm = 0, tvMinRecarga = Math.floor(Math.random() * 30);
+  async function tvBuscarDeNovo() {
+    if (tvBuscando || !dbRef || !tvDadosIniciados) return;
+    tvBuscando = true;
+    tvBuscaEm = Date.now();
+    let falhas = 0;
+    for (const c of TV_COLECOES.concat('usuarios')) {
+      try {
+        const snap = await comPrazo(dbRef.collection(c).get(), 40000);
+        brutos[c] = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+        espelhar(c);
+        tvProntas.add(c);
+        reentregar(c);
+      } catch (e) { falhas++; }
+    }
+    tvBuscando = false;
+    if (!falhas) tvMarcarAtualizado();   // só vale quando veio tudo
+  }
+  // versão do app que está no ar ('' = não consegui saber agora)
+  async function tvVersaoNoAr() {
+    if (!navigator.onLine) return '';
+    const corta = typeof AbortController === 'function' ? new AbortController() : null;
+    const t = setTimeout(() => { if (corta) corta.abort(); }, 20000);
+    try {
+      const r = await fetch('./', { cache: 'no-store', signal: corta ? corta.signal : undefined });
+      const m = r.ok ? /js\/app\.min\.js\?v=([^"]+)"/.exec(await r.text()) : null;
+      return m ? m[1] : '';
+    } catch (e) { return ''; } finally { clearTimeout(t); }
+  }
+  // recarrega no mesmo endereço (continua ./?tv); nunca duas vezes pelo mesmo motivo em meia hora
+  function tvRecarregar(motivo) {
+    let ult = null;
+    try { ult = JSON.parse(sessionStorage.getItem(TV_RECARGA_KEY) || 'null'); } catch (e) {}
+    if (ult && ult.motivo === motivo && Date.now() - ult.em < 30 * 60000) return false;
+    try { sessionStorage.setItem(TV_RECARGA_KEY, JSON.stringify({ motivo, em: Date.now() })); } catch (e) {}
+    location.reload();
+    return true;
+  }
+  function tvPassouDaMadrugada(agora) {
+    const marca = new Date(agora);
+    marca.setHours(3, tvMinRecarga, 0, 0);
+    return agora >= marca && tvComecouEm < marca.getTime() && (agora.getHours() < 6 || agora.getTime() - tvComecouEm > 30 * 3600000);
+  }
+  function tvTravou() {
+    if (tvNoite || (acesso.estado !== 'ativo' && acesso.estado !== 'carregando') || !navigator.onLine) return false;
+    if (acesso.estado === 'ativo' && !podeVer('visitas')) return false;
+    const login = $('av-login');
+    if (login && !login.hidden) return false;
+    return Date.now() - Math.max(tvUltimoOk, tvComecouEm) > TV_BUSCA_MS;
+  }
+  async function tvCuidar(agora) {
+    if (Date.now() - tvBuscaEm > TV_BUSCA_MS) {
+      tvBuscaEm = Date.now();
+      tvBuscarDeNovo();
+      const v = await tvVersaoNoAr();
+      if (v && v !== APP_VERSAO) { tvRecarregar('versao ' + v); return; }
+    }
+    if (tvConferindo || Date.now() < tvTentarEm) return;
+    const diaria = tvPassouDaMadrugada(agora), travou = !diaria && tvTravou();
+    if (!diaria && !travou) return;
+    // antes de recarregar, confere se o endereço responde: sem isso, fica como está e tenta daqui a meia hora
+    tvConferindo = true;
+    tvTentarEm = Date.now() + 30 * 60000;
+    const v = await tvVersaoNoAr();
+    tvConferindo = false;
+    if (v) tvRecarregar(diaria ? 'diaria ' + todayISO() : 'travou');
+  }
 
   // ---------- os números e as listas ----------
   function tvOque(o) {
