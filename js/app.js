@@ -8,7 +8,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.6';
+  const APP_VERSAO = '2026.11.28.7';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -114,6 +114,11 @@
   let dbRef = null;
   const DEMO_CHAVE = 'auriverde_demo';
   const DEMO_ATIVO = (() => { try { return localStorage.getItem(DEMO_CHAVE) === '1'; } catch (e) { return false; } })();
+  // Tela do setor (modo TV): o app aberto com ./?tv vira a tela do monitor da Manutenção.
+  // Nesse modo nada é gravado no banco: gravar() não faz nada e a fila deste aparelho não é enviada.
+  const MODO_TV = (() => { try { return /[?&]tv(=|&|$)/.test(location.search); } catch (e) { return false; } })();
+  const SO_LEITURA = MODO_TV;
+  if (MODO_TV) document.documentElement.classList.add('modo-tv');
   const DEMO_COLECOES = ['produtores', 'ordens', 'encaminhamentos', 'vendas', 'calculos', 'sistema', 'atividades', 'estoque', 'orcamentos', 'avisos', 'avisos-tecnicos', 'anotacoes', 'agenda-tokens'];
   function caminhoFisico(c) {
     if (!DEMO_ATIVO) return c;
@@ -185,6 +190,7 @@
   // Grava (ou guarda na fila). Devolve uma Promise que resolve {enviado: true} quando o
   // banco confirmou, ou {enviado: false, naFila: true} quando ficou guardado para depois.
   function gravar(tipo, caminho, dados) {
+    if (SO_LEITURA) return Promise.resolve({ enviado: false, recusado: 'so_leitura' });   // Tela do setor: não grava nada
     const id = enfileirar(tipo, caminho, dados);
     const espera = new Promise(res => { (esperasFila[id] = esperasFila[id] || []).push(res); });
     reentregar(colecaoDe(caminho));
@@ -228,7 +234,7 @@
 
   async function enviarFila() {
     clearTimeout(timerFila);
-    if (enviandoFila) return;
+    if (enviandoFila || SO_LEITURA) return;   // na Tela do setor a fila deste aparelho fica parada
     if (!dbRef || !fila.length) {
       if (!fila.length) filaTravada = false;
       renderAvisoFila();
@@ -399,7 +405,7 @@
 
   async function prepararBanco() {
     carregarFila();
-    migrarDadosLocaisAntigos();
+    if (!SO_LEITURA) migrarDadosLocaisAntigos();
     let db = null;
     try { db = await claude.use('db'); } catch (e) { db = null; }
     dbBruto = db || null;
@@ -6350,6 +6356,7 @@
   }
   function aplicarAcesso() {
     aplicarPermissoesNaTela();
+    if (MODO_TV) { tvAcesso(); return; }   // Tela do setor: só os dados que ela mostra, sem o resto do app
     if (acesso.estado === 'ativo') {
       if (acesso.apelido) $('greeting-text').textContent = 'Olá, ' + acesso.apelido + '!';
       iniciarDados();
@@ -6378,6 +6385,7 @@
       if (confiavel) usuariosConfiaveis = true;
       if (souDono && confiavel) garantirRegistroDono();
       recalcularAcesso();
+      if (MODO_TV) tvAgendarRender();   // nomes dos técnicos na Tela do setor
       if (!$('view-admin').hidden) renderAdmin();
     });
     recalcularAcesso();
@@ -9342,6 +9350,7 @@
     setTimeout(() => { osRenderAgendado = false; aoMudarOrdens(); }, 40);
   }
   function aoMudarOrdens() {
+    if (MODO_TV) { tvAgendarRender(); return; }
     renderHomeManut();
     if (ordensConfiavel && !migracaoFeita) tentarMigracao();
     const pm = painelManut();
@@ -18248,7 +18257,7 @@
     if (f.max != null) return v < ant ? 'melhor' : 'pior';
     return null;
   }
-  const CMP_TXT = { melhor: '▲ melhor', pior: '▼ pior', igual: '= igual' };
+  const CMP_TXT = { melhor: 'melhor', pior: '▼ pior', igual: '= igual' };
   const chaveOS = o => (o.data || '') + '|' + String(o.criadoEm || 0).padStart(15, '0');
   function testeAnterior(lista, atual) {
     const ref = chaveOS(atual);
@@ -22183,7 +22192,558 @@
 
   apFaixas();
 
+  // =====================================================================
+  // TELA DO SETOR (modo TV): ./?tv
+  // Um notebook ligado num monitor o dia todo, mostrando o que está atrasado e pendente na
+  // Manutenção, sem ninguém mexer. Reaproveita painelManut(), osAtrasada(), planoGeral(),
+  // a próxima revisão dos produtores e os encaminhamentos. Nada é gravado (SO_LEITURA) e
+  // nenhum valor aparece: só produtor, linha, o que é, técnico e prazos.
+  // =====================================================================
+  const TV_TELAS = [['atrasadas', 'Atrasadas e hoje'], ['pendencias', 'Pendências'], ['revisoes', 'Revisões e trocas'], ['semana', 'Amanhã e semana']];
+  const TV_PADRAO = { troca: 20, horario: { semana: ['07:00', '18:00'], sabado: ['07:00', '12:00'], domingo: null },
+    telas: { atrasadas: true, pendencias: true, revisoes: true, semana: true }, tecnicos: [], bip: false };
+  const TV_ATUALIZADO_KEY = DEMO_ATIVO ? 'auriverde_demo_tv_atualizado' : 'auriverde_tv_atualizado';
+  const TV_COLECOES = ['produtores', 'ordens', 'encaminhamentos', 'anotacoes', 'config'];
+  const TV_PARADO_MS = 10 * 60000;   // 10 minutos sem atualizar: faixa vermelha
+  var tvCfg = clonar(TV_PADRAO), tvEl = null, tvDadosIniciados = false, tvProntas = new Set(), tvAtualizadoEm = 0, tvComecouEm = Date.now();
+  var tvTelaId = '', tvPagina = 0, tvPaginas = 1, tvNcol = 2, tvTimerTroca = null, tvRenderAgendado = false, tvUltimoOk = 0;
+  var tvNoite = null, tvTrava = null, tvTravaPedidaEm = 0, tvMinuto = '', tvAgendaMax = CONFIG_PADRAO.agendaMaxDia;
+
+  // ---------- configuração (config/tela, ajustada pelo Administrador) ----------
+  function tvAplicarCfg(doc) {
+    const d = doc || {}, h = d.horario || {}, P = TV_PADRAO;
+    const faixa = (k, padrao) => {
+      if (!(k in h)) return padrao;
+      const v = h[k];
+      if (v === null) return null;   // dia sem expediente
+      return Array.isArray(v) && horaValida(v[0]) && horaValida(v[1]) && v[0] < v[1] ? [v[0], v[1]] : padrao;
+    };
+    const t = Math.round(Number(d.troca));
+    const novo = {
+      troca: t >= 10 && t <= 120 ? t : P.troca,
+      horario: { semana: faixa('semana', P.horario.semana), sabado: faixa('sabado', P.horario.sabado), domingo: faixa('domingo', null) },
+      telas: {}, tecnicos: Array.isArray(d.tecnicos) ? d.tecnicos.filter(x => typeof x === 'string' && x) : [], bip: d.bip === true
+    };
+    TV_TELAS.forEach(([id]) => { novo.telas[id] = !(d.telas && d.telas[id] === false); });
+    if (!TV_TELAS.some(([id]) => novo.telas[id])) TV_TELAS.forEach(([id]) => { novo.telas[id] = true; });   // nenhuma ligada = todas
+    const trocaMudou = novo.troca !== tvCfg.troca;
+    tvCfg = novo;
+    if (trocaMudou && tvTimerTroca) tvAgendarTroca();
+    tvAgendarRender();
+  }
+  function tvFaixaDoDia(dt) { const w = dt.getDay(); return w === 0 ? tvCfg.horario.domingo : w === 6 ? tvCfg.horario.sabado : tvCfg.horario.semana; }
+  function tvNoHorario(dt) {
+    const f = tvFaixaDoDia(dt);
+    if (!f) return false;
+    const m = dt.getHours() * 60 + dt.getMinutes();
+    return m >= minutosDe(f[0]) && m < minutosDe(f[1]);
+  }
+  function tvDiaDeTrabalho(iso) { const [y, m, d] = iso.split('-').map(Number); return !!tvFaixaDoDia(new Date(y, m - 1, d, 12)); }
+  const tvTecOk = id => !id || !tvCfg.tecnicos.length || tvCfg.tecnicos.includes(id);
+  function tvSoTela() { return false; }
+
+  // ---------- montagem (uma vez) ----------
+  function tvU() { return Math.min(window.innerHeight / 100, window.innerWidth * 0.0075); }
+  function tvMontar() {
+    if (tvEl) return tvEl;
+    const raiz = itEl('div', 'tv');
+    raiz.id = 'tv';
+    raiz.setAttribute('aria-label', 'Tela do setor · Manutenção');
+    const topo = itEl('div', 'tv-topo');
+    const marca = itEl('div', 'tv-marca');
+    marca.append(itEl('span', '', 'Ordenha360'), itEl('span', 'tv-marca-setor', ' · Manutenção'));
+    const relogio = itEl('div', 'tv-relogio');
+    const hora = itEl('div', 'tv-hora'), data = itEl('div', 'tv-data');
+    relogio.append(hora, data);
+    const atual = itEl('div', 'tv-atualizado');
+    topo.append(marca, relogio, atual);
+    const faixa = itEl('div', 'tv-faixa');
+    faixa.hidden = true;
+    faixa.setAttribute('role', 'status');
+    const kpis = itEl('div', 'tv-kpis'), K = {};
+    [['atrasadas', 'Atrasadas'], ['hoje', 'Hoje (feitas de total)'], ['chamados', 'Chamados abertos'], ['vencidas', 'Revisões e trocas vencidas'], ['enc', 'Encaminhamentos']].forEach(([k, rot]) => {
+      const t = itEl('div', 'tv-kpi'), n = itEl('div', 'tv-kpi-n', '–'), s = itEl('div', 'tv-kpi-st');
+      t.append(n, itEl('div', 'tv-kpi-rot', rot), s);
+      kpis.appendChild(t);
+      K[k] = { t, n, s };
+    });
+    const corpo = itEl('div', 'tv-corpo'), cab = itEl('div', 'tv-cab');
+    const cabTela = itEl('span', 'tv-cab-tela'), cabPag = itEl('span', 'tv-cab-pag');
+    cab.append(cabTela, cabPag);
+    const area = itEl('div', 'tv-area');
+    corpo.append(cab, area);
+    const msg = itEl('div', 'tv-msg');
+    msg.hidden = true;
+    const msgIco = itEl('div', 'tv-msg-ico'), msgTit = itEl('div', 'tv-msg-tit'), msgSub = itEl('div', 'tv-msg-sub');
+    msg.append(msgIco, msgTit, msgSub);
+    const noite = itEl('div', 'tv-noite-hora');
+    noite.hidden = true;
+    const medir = itEl('div', 'tv-medir');
+    medir.setAttribute('aria-hidden', 'true');
+    raiz.append(topo, faixa, kpis, corpo, msg, noite, medir);
+    document.body.appendChild(raiz);
+    tvEl = { raiz, hora, data, atual, faixa, K, cabTela, cabPag, area, msg, msgIco, msgTit, msgSub, noite, medir, dia: '' };
+    raiz.style.setProperty('--u', tvU() + 'px');
+    return tvEl;
+  }
+  // mensagem grande no lugar das listas (conectando, sem acesso…): a tela nunca fica em branco
+  function tvMostrarAviso(a) {
+    const e = tvMontar();
+    e.raiz.classList.toggle('com-aviso', !!a);
+    e.msg.hidden = !a;
+    if (!a) return;
+    e.msgIco.textContent = a.ico || '';
+    e.msgTit.textContent = a.tit || '';
+    e.msgSub.textContent = a.sub || '';
+  }
+  function tvComecar() {
+    tvMontar();
+    tvAtualizadoEm = Number(lerLS(TV_ATUALIZADO_KEY, 0)) || 0;
+    tvMostrarAviso({ ico: '⏳', tit: 'Conectando…', sub: 'Buscando os dados da Manutenção.' });
+    tvTique();
+    setInterval(tvTique, 1000);
+    window.addEventListener('resize', () => { tvEl.raiz.style.setProperty('--u', tvU() + 'px'); tvAgendarRender(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { tvTravaPedidaEm = 0; tvTique(); } });
+    window.addEventListener('online', tvTique);
+    window.addEventListener('offline', tvTique);
+    // o navegador só deixa entrar em tela cheia com um toque ou uma tecla (ou com o Chrome em modo quiosque)
+    const cheia = () => { try { if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); } catch (e) {} };
+    document.addEventListener('pointerdown', cheia);
+    document.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape' && !document.fullscreenElement && !tvSoTela()) { location.href = './'; return; }
+      cheia();
+    });
+  }
+
+  // ---------- acesso e dados ----------
+  function tvAcesso() {
+    tvMontar();
+    const e = acesso.estado;
+    if (e === 'ativo' && podeVer('visitas')) {
+      tvIniciarDados();
+      tvConferirProntas();
+      tvAgendarRender();
+      return;
+    }
+    tvMostrarAviso(e === 'carregando' ? { ico: '⏳', tit: 'Conectando…', sub: 'Buscando os dados da Manutenção.' }
+      : e === 'ativo' ? { ico: '🔒', tit: 'Este usuário não vê a Manutenção', sub: 'Peça ao Administrador para liberar a Manutenção para o usuário da tela.' }
+      : e === 'bloqueado' ? { ico: '🔒', tit: 'Usuário da tela bloqueado', sub: 'Fale com o Administrador do app.' }
+      : e === 'semconta' ? { ico: '👤', tit: 'Tela desconectada', sub: 'Entre de novo com o usuário da tela.' }
+      : { ico: '🔒', tit: 'Tela sem acesso', sub: 'Peça ao Administrador para liberar o usuário da tela.' });
+  }
+  // enquanto falta alguma lista, a mensagem grande continua no lugar delas
+  function tvConferirProntas() {
+    if (acesso.estado !== 'ativo' || !podeVer('visitas')) return false;
+    const ok = TV_COLECOES.every(c => tvProntas.has(c));
+    tvMostrarAviso(ok ? null : navigator.onLine ? { ico: '⏳', tit: 'Conectando…', sub: 'Buscando os dados da Manutenção.' }
+      : { ico: '📡', tit: 'Sem internet', sub: 'Este aparelho ainda não tem os dados guardados. Assim que a internet voltar, a tela abre sozinha.' });
+    return ok;
+  }
+  function tvIniciarDados() {
+    if (tvDadosIniciados) return;
+    tvDadosIniciados = true;
+    dadosIniciados = true;   // o iniciarDados() completo (vendas, orçamentos, tabelas de preço…) nunca roda na tela
+    // lista vazia só vale depois que o banco respondeu (ou se há cópia neste aparelho): senão a tela diria "Tudo em dia" sem saber
+    const chegou = (colecao, confiavel) => {
+      const doBancoMesmo = confiavel && !!dbRef;
+      if (doBancoMesmo || lerLS(ESPELHO_PREFIXO + colecao, null) !== null) tvProntas.add(colecao);
+      if (doBancoMesmo) tvMarcarAtualizado();
+      tvAgendarRender();
+    };
+    assinar('produtores', (l, c) => { produtoresTodos = l; produtores = l.filter(naoArquivado); chegou('produtores', c); });
+    assinar('ordens', (l, c) => { ordensIndice = l; if (c) ordensConfiavel = true; chegou('ordens', c); });
+    assinar('encaminhamentos', (l, c) => { encaminhamentos = l.filter(naoArquivado); chegou('encaminhamentos', c); });
+    assinar('anotacoes', (l, c) => { anotacoesTodas = l; chegou('anotacoes', c); });
+    assinar('config', (l, c) => {
+      try { aplicarConfigPrev(l.find(d => d.id === 'preventiva')); } catch (e) { extraErro(e); }
+      const geral = l.find(d => d.id === 'geral') || {};
+      tvAgendaMax = Number(geral.agendaMaxDia) > 0 ? Number(geral.agendaMaxDia) : CONFIG_PADRAO.agendaMaxDia;
+      tvAplicarCfg(l.find(d => d.id === 'tela'));
+      chegou('config', c);
+    });
+  }
+  function tvMarcarAtualizado() {
+    tvAtualizadoEm = Date.now();
+    gravarLS(TV_ATUALIZADO_KEY, tvAtualizadoEm);   // só neste aparelho: para dizer "sem atualizar desde…" depois de recarregar
+    tvPintarAtualizado();
+  }
+
+  // ---------- relógio, "atualizado às", faixa vermelha e modo noite ----------
+  function tvHoraTxt(ms) { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  function tvQuando(ms) { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? tvHoraTxt(ms) : ddmmISO(isoDeData(d)) + ' ' + tvHoraTxt(ms); }
+  function tvPintarAtualizado() {
+    if (!tvEl) return;
+    const t = tvAtualizadoEm, hojeMesmo = t && new Date(t).toDateString() === new Date().toDateString();
+    tvEl.atual.textContent = !t ? 'Buscando os dados…' : hojeMesmo ? 'Atualizado às ' + tvHoraTxt(t) : 'Atualizado em ' + ddmmISO(isoDeData(new Date(t))) + ' às ' + tvHoraTxt(t);
+    const semNet = !navigator.onLine;
+    const parado = semNet || !t || Date.now() - t > TV_PARADO_MS;
+    // logo depois de abrir, espera 1 minuto pelos dados antes de acusar
+    tvEl.faixa.hidden = !(parado && (semNet || Date.now() - tvComecouEm > 60000));
+    tvEl.faixa.textContent = (t ? 'SEM ATUALIZAR DESDE ' + tvQuando(t) : 'SEM CONEXÃO COM O BANCO') + (semNet ? ' · SEM INTERNET' : '');
+  }
+  function tvTique() {
+    if (!tvEl) return;
+    const agora = new Date(), min = tvHoraTxt(agora.getTime()), virou = min !== tvMinuto;
+    if (virou) {
+      tvMinuto = min;
+      tvEl.hora.textContent = min;
+      tvEl.noite.textContent = min;
+      const dt = agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      tvEl.data.textContent = dt.charAt(0).toUpperCase() + dt.slice(1);
+      // virou o dia: "há 3 dias", hoje e amanhã mudam
+      if (tvEl.dia !== todayISO()) { tvEl.dia = todayISO(); tvAgendarRender(); }
+    }
+    const noite = !tvNoHorario(agora);
+    if (noite !== tvNoite) tvMudarNoite(noite);
+    if (noite) { if (virou) tvMoverHoraNoite(); return; }
+    const faixaAntes = tvEl.faixa.hidden;
+    tvPintarAtualizado();
+    if (faixaAntes !== tvEl.faixa.hidden) tvAgendarRender();   // a faixa ocupa espaço: refaz as páginas
+    if (!tvTrava && Date.now() - tvTravaPedidaEm > 60000) tvPedirTrava();
+  }
+  // fora do horário de trabalho: tela preta, só a hora pequena e fraca, mudando de lugar a cada minuto
+  function tvMudarNoite(noite) {
+    tvNoite = noite;
+    tvEl.raiz.classList.toggle('noite', noite);
+    tvEl.noite.hidden = !noite;
+    clearTimeout(tvTimerTroca);
+    tvTimerTroca = null;
+    if (noite) { tvSoltarTrava(); tvMoverHoraNoite(); return; }
+    tvTravaPedidaEm = 0;
+    tvPedirTrava();
+    tvAgendarRender();
+  }
+  function tvMoverHoraNoite() {
+    tvEl.noite.style.left = Math.round(12 + Math.random() * 76) + '%';
+    tvEl.noite.style.top = Math.round(10 + Math.random() * 80) + '%';
+  }
+  // no horário de trabalho, pede para a tela não apagar (Wake Lock); o navegador solta sozinho às vezes
+  async function tvPedirTrava() {
+    tvTravaPedidaEm = Date.now();
+    if (tvTrava || tvNoite || document.hidden || !navigator.wakeLock || !navigator.wakeLock.request) return;
+    try {
+      const t = await navigator.wakeLock.request('screen');
+      tvTrava = t;
+      t.addEventListener('release', () => { if (tvTrava === t) tvTrava = null; });
+      if (tvNoite) tvSoltarTrava();
+    } catch (e) { tvTrava = null; }
+  }
+  function tvSoltarTrava() { const t = tvTrava; tvTrava = null; if (t) { try { t.release(); } catch (e) {} } }
+
+  // ---------- os números e as listas ----------
+  function tvOque(o) {
+    const m = String(o.motivo || o.defeito || '').replace(/\s+/g, ' ').trim();
+    if (m) return m;
+    const eq = o.equipamentosNomes && typeof o.equipamentosNomes === 'object' ? Object.values(o.equipamentosNomes).filter(x => typeof x === 'string' && x) : [];
+    if (eq.length) return eq.join(', ');
+    return [OS_TIPOS[tipoOS(o)], CAT_LABEL[o.categoria]].filter(Boolean).join(' · ');
+  }
+  const tvTec = id => id ? (nomeReal(id) || 'Técnico') : 'sem técnico';
+  // técnico antes do motivo: se a linha for comprida, quem se corta é o motivo, nunca o técnico
+  const tvDet = o => tvTec(o.tecnicoId) + ' · ' + tvOque(o);
+  function tvLocal(pid) { const p = produtorPorId(pid); return (p && p.linha) || ''; }
+  function tvDiasDesde(ms) { return ms ? -diasAte(isoDeData(new Date(ms))) : null; }
+  function tvAbertoHa(ms) {
+    const n = tvDiasDesde(ms);
+    return n == null ? 'aberto' : n <= 0 ? 'aberto hoje' : n === 1 ? 'aberto ontem' : 'aberto há ' + n + ' dias';
+  }
+  function tvVence(dias) { return dias < 0 ? 'venceu há ' + plural(-dias, 'dia', 'dias') : dias === 0 ? 'vence hoje' : 'vence em ' + plural(dias, 'dia', 'dias'); }
+  function tvPorTecnico(lista) {
+    const g = new Map();
+    lista.forEach(o => { const k = o.tecnicoId || ''; if (!g.has(k)) g.set(k, []); g.get(k).push(o); });
+    return [...g.entries()].map(([id, l]) => ({ id, nome: id ? (nomeReal(id) || 'Técnico') : 'Sem técnico', lista: l.sort((a, b) => ordemTurno(a) - ordemTurno(b) || (Number(a.numero) || 0) - (Number(b.numero) || 0)) }))
+      .sort((a, b) => (a.id ? 0 : 1) - (b.id ? 0 : 1) || a.nome.localeCompare(b.nome));
+  }
+  function tvDados() {
+    const hoje = todayISO(), pm = painelManut(), todas = osVisiveis();
+    const atrasadas = pm.atrasadas.filter(o => tvTecOk(o.tecnicoId));
+    const feitasHoje = todas.filter(o => osConcluida(o) && o.data === hoje && tvTecOk(o.tecnicoId));
+    const hojeTodas = pm.hoje.filter(o => tvTecOk(o.tecnicoId)).concat(feitasHoje);
+    const chamados = pm.chamados.filter(o => tvTecOk(o.tecnicoId));
+    const encUrg = e => e.prioridade === 'urgente' || prazoVencido(e);
+    const encs = encaminhamentos.filter(e => encAberto(e) && e.setor === 'manutencao' && tvTecOk(e.para))
+      .sort((a, b) => (encUrg(a) ? 0 : 1) - (encUrg(b) ? 0 : 1) || (a.prazo || '9999').localeCompare(b.prazo || '9999') || (a.criadoEm || 0) - (b.criadoEm || 0));
+    const anot = anotacoesTodas.filter(a => a.situacao === 'aberta' && !a.arquivado && tvTecOk(a.criadoPor)).sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
+    // revisões (próxima revisão dos produtores) e trocas do plano preventivo
+    const prevAtiva = {};
+    todas.filter(o => osAtiva(o) && tipoOS(o) === 'preventiva').forEach(o => { (prevAtiva[o.produtorId] = prevAtiva[o.produtorId] || []).push(o); });
+    const revisoes = produtores.filter(p => situacaoDe(p) !== 'inativo' && p.proximaRevisao && diasAte(p.proximaRevisao) <= REVISAO_ALERTA_DIAS)
+      .map(p => ({ p, dias: diasAte(p.proximaRevisao), os: (prevAtiva[p.id] || [])[0] || null })).sort((a, b) => a.dias - b.dias || (a.p.nome || '').localeCompare(b.p.nome || ''));
+    const trocas = [];
+    planoGeral().forEach(({ p, plano }) => plano.itens.forEach(it => { if (it.cls === 'vencida' || it.cls === 'breve') trocas.push({ p, it }); }));
+    trocas.sort((a, b) => a.it.dias - b.it.dias || (a.p.nome || '').localeCompare(b.p.nome || ''));
+    // amanhã (o próximo dia com expediente ou com visita) e a semana
+    const diaVisita = o => { const st = statusOS(o); return st === 'agendada' ? (o.agendadaPara || '') : st === 'andamento' ? (osAtrasada(o) ? '' : (o.agendadaPara || hoje)) : st === 'concluida' ? (o.data || '') : ''; };
+    const visitas = todas.filter(o => tvTecOk(o.tecnicoId) && diaVisita(o) >= hoje);
+    const temVisita = iso => visitas.some(o => diaVisita(o) === iso);
+    let amanha = '';
+    for (let k = 1; k <= 7 && !amanha; k++) { const iso = addDaysISO(hoje, k); if (tvDiaDeTrabalho(iso) || temVisita(iso)) amanha = iso; }
+    if (!amanha) amanha = addDaysISO(hoje, 1);
+    const osAmanha = visitas.filter(o => statusOS(o) === 'agendada' && o.agendadaPara === amanha);
+    const dias = [];
+    for (let k = 0; k < 7; k++) { const iso = addDaysISO(hoje, k); if (k === 0 || tvDiaDeTrabalho(iso) || temVisita(iso)) dias.push(iso); }
+    const naGrade = visitas.filter(o => dias.includes(diaVisita(o)));
+    const ids = new Set(tvCfg.tecnicos.length ? tvCfg.tecnicos : tecnicosManut().filter(u => u.papel !== 'admin' && !u.dono && u.papel !== 'tela').map(u => u.id));
+    naGrade.forEach(o => { if (o.tecnicoId) ids.add(o.tecnicoId); });
+    const tecs = [...ids].filter(tvTecOk).map(id => ({ id, nome: nomeReal(id) || 'Técnico' })).sort((a, b) => a.nome.localeCompare(b.nome));
+    if (naGrade.some(o => !o.tecnicoId)) tecs.push({ id: '', nome: 'Sem técnico' });
+    const grade = { dias, tecs: tecs.map(t => ({ ...t, n: dias.map(iso => naGrade.filter(o => (o.tecnicoId || '') === t.id && diaVisita(o) === iso).length) })), total: naGrade.length };
+    const revVenc = revisoes.filter(r => r.dias < 0).length, trocVenc = trocas.filter(x => x.it.dias < 0).length;
+    return { hoje, atrasadas, feitasHoje, hojeTodas, chamados, encs, anot, revisoes, trocas, amanha, osAmanha, grade, revVenc, trocVenc,
+      breve: revisoes.length - revVenc + trocas.length - trocVenc };
+  }
+  function tvPintarKpis(d) {
+    const K = tvEl.K;
+    const pinta = (k, n, st, cls) => { K[k].t.className = 'tv-kpi ' + cls; if (n != null) K[k].n.textContent = n; K[k].s.textContent = st; };
+    const na = d.atrasadas.length;
+    pinta('atrasadas', String(na), na ? 'atrasado' : '✓ em dia', na ? 'ruim' : 'bom');
+    const tot = d.hojeTodas.length, feitas = d.feitasHoje.length;
+    K.hoje.n.textContent = '';
+    K.hoje.n.append(document.createTextNode(String(feitas)), itEl('span', 'tv-kpi-de', ' de ' + tot));
+    pinta('hoje', null, !tot ? 'sem visitas hoje' : feitas >= tot ? '✓ tudo feito' : 'faltam ' + (tot - feitas), !tot ? 'neutro' : feitas >= tot ? 'bom' : 'atencao');
+    const nc = d.chamados.length, urg = d.chamados.filter(o => o.urgencia === 'urgente').length;
+    pinta('chamados', String(nc), urg ? plural(urg, 'urgente', 'urgentes') : nc ? 'para agendar' : '✓ nenhum', urg ? 'ruim' : nc ? 'atencao' : 'bom');
+    const nv = d.revVenc + d.trocVenc;
+    pinta('vencidas', String(nv), nv ? 'vencidas' : d.breve ? d.breve + ' em breve' : '✓ em dia', nv ? 'ruim' : d.breve ? 'atencao' : 'bom');
+    const ne = d.encs.length, ev = d.encs.filter(prazoVencido).length, eu = d.encs.filter(e => e.prioridade === 'urgente').length;
+    pinta('enc', String(ne), ev ? plural(ev, 'vencido', 'vencidos') : eu ? plural(eu, 'urgente', 'urgentes') : ne ? 'abertos' : '✓ nenhum', ev || eu ? 'ruim' : ne ? 'atencao' : 'bom');
+  }
+
+  // ---------- blocos de cada tela (título, grupo e linhas) ----------
+  function tvSecao(txt, n, cls) {
+    const s = itEl('div', 'tv-sec' + (cls ? ' ' + cls : ''));
+    s.appendChild(itEl('span', 'tv-sec-txt', txt));
+    if (n != null) s.appendChild(itEl('span', 'tv-sec-n', String(n)));
+    return s;
+  }
+  function tvGrupo(txt, sub) {
+    const g = itEl('div', 'tv-grupo');
+    g.appendChild(itEl('span', 'tv-grupo-nome', txt));
+    if (sub) g.appendChild(itEl('span', 'tv-grupo-sub', sub));
+    return g;
+  }
+  // linha: nome do produtor em cima; embaixo a linha (comunidade), o técnico e o motivo ou o equipamento.
+  // Sem telefone e sem valor.
+  function tvLinha(o) {
+    const l = itEl('div', 'tv-linha' + (o.cls ? ' ' + o.cls : ''));
+    if (o.hora != null) l.appendChild(itEl('span', 'tv-l-hora', o.hora || '—'));
+    const txt = itEl('span', 'tv-l-txt'), nome = itEl('span', 'tv-l-nome');
+    nome.appendChild(document.createTextNode(o.nome || ''));
+    txt.appendChild(nome);
+    // espaço que não quebra antes do ponto: a segunda linha nunca começa com "·"
+    const det = [o.local, o.det].filter(Boolean).join(' · ').replace(/ · /g, ' · ');
+    if (det) txt.appendChild(itEl('span', 'tv-l-det', det));
+    l.appendChild(txt);
+    if (o.tag || o.urgente) {
+      const dir = itEl('span', 'tv-l-dir');
+      if (o.urgente) dir.appendChild(itEl('span', 'tv-urg', 'Urgente'));
+      if (o.tag) dir.appendChild(itEl('span', 'tv-l-tag ' + (o.tagCls || 'neutro'), o.tag));
+      l.appendChild(dir);
+    }
+    return l;
+  }
+  // o título vai junto com a primeira linha (nunca fica sozinho no pé da coluna)
+  function tvJunto() { const b = itEl('div', 'tv-bloco'); for (const e of arguments) b.appendChild(e); return b; }
+  function tvSecaoLista(blocos, titulo, itens, linha, cls) {
+    if (!itens.length) return;
+    const sec = tvSecao(titulo, itens.length, cls), cont = tvSecao(titulo + ' (continuação)', null, cls);
+    itens.forEach((x, i) => { const l = linha(x); blocos.push(i ? { el: l, cab: cont } : { el: tvJunto(sec, l) }); });
+  }
+  function tvGrupos(blocos, sec, grupos, linha, sub) {
+    grupos.forEach((g, gi) => {
+      const cab = tvGrupo(g.nome, sub ? sub(g) : ''), cont = tvGrupo(g.nome + ' (continuação)');
+      g.lista.forEach((x, i) => {
+        const l = linha(x);
+        if (i) blocos.push({ el: l, cab: cont });
+        else blocos.push({ el: gi || !sec ? tvJunto(cab, l) : tvJunto(sec, cab, l) });
+      });
+    });
+  }
+  function tvBlocosAtrasadas(d) {
+    const b = [];
+    tvSecaoLista(b, 'Atrasadas', d.atrasadas, o => tvLinha({ hora: ddmmISO(o.agendadaPara), nome: o.produtorNome || 'Produtor', local: tvLocal(o.produtorId), det: tvDet(o),
+      urgente: o.urgencia === 'urgente', tag: 'há ' + plural(-diasAte(o.agendadaPara), 'dia', 'dias'), tagCls: 'ruim' }), 'ruim');
+    if (d.hojeTodas.length) {
+      const sec = tvSecao('Hoje · ' + d.feitasHoje.length + ' de ' + d.hojeTodas.length + ' feitas');
+      tvGrupos(b, sec, tvPorTecnico(d.hojeTodas), o => {
+        const st = statusOS(o);
+        return tvLinha({ hora: turnoTxt(o), nome: o.produtorNome || 'Produtor', local: tvLocal(o.produtorId), det: tvDet(o), urgente: o.urgencia === 'urgente' && st !== 'concluida',
+          tag: st === 'concluida' ? 'concluída ✓' : st === 'andamento' ? 'em andamento' : 'agendada', tagCls: st === 'concluida' ? 'bom' : st === 'andamento' ? 'andamento' : 'neutro', cls: st === 'concluida' ? 'feita' : '' });
+      }, g => g.lista.filter(osConcluida).length + ' de ' + g.lista.length + ' feitas');
+    }
+    return b;
+  }
+  function tvBlocosPendencias(d) {
+    const b = [];
+    tvSecaoLista(b, 'Chamados abertos', d.chamados, o => tvLinha({ nome: o.produtorNome || 'Produtor', local: tvLocal(o.produtorId), det: tvDet(o), urgente: o.urgencia === 'urgente',
+      tag: tvAbertoHa(o.criadoEm), tagCls: o.urgencia === 'urgente' ? 'ruim' : 'atencao' }), d.chamados.some(o => o.urgencia === 'urgente') ? 'ruim' : 'atencao');
+    tvSecaoLista(b, 'Encaminhamentos para a Manutenção', d.encs, e => {
+      const venc = prazoVencido(e), dp = e.prazo ? diasAte(e.prazo) : null;
+      return tvLinha({ nome: e.produtorNome || 'Produtor', local: tvLocal(e.produtorId), urgente: e.prioridade === 'urgente',
+        det: (e.para ? 'para ' + tvTec(e.para) : 'de ' + tvTec(e.criadoPor)) + ' · ' + (e.status === 'andamento' ? 'em andamento · ' : '') + resumoCurto(e.motivo, 140),
+        tag: venc ? 'prazo vencido' : e.prazo ? 'prazo ' + (dp === 0 ? 'hoje' : ddmmISO(e.prazo)) : tvAbertoHa(e.criadoEm).replace('aberto', 'enviado'),
+        tagCls: venc ? 'ruim' : e.prazo && dp <= 2 ? 'atencao' : 'neutro' });
+    }, d.encs.some(e => e.prioridade === 'urgente' || prazoVencido(e)) ? 'ruim' : 'atencao');
+    tvSecaoLista(b, 'Para agendar (anotações)', d.anot, a => {
+      let p = null;
+      try { const r = interpretarAnotacao(a.texto || '', a.criadoEm ? isoDeData(new Date(a.criadoEm)) : todayISO()); p = r && r.produtorId ? produtorPorId(r.produtorId) : null; } catch (e) {}
+      const n = tvDiasDesde(a.criadoEm);
+      return tvLinha({ nome: resumoCurto(a.texto, 120), det: [p ? p.nome + (p.linha ? ' · ' + p.linha : '') : '', 'anotada por ' + tvTec(a.criadoPor)].filter(Boolean).join(' · '),
+        tag: n == null ? '' : n <= 0 ? 'hoje' : n === 1 ? 'ontem' : 'há ' + n + ' dias', tagCls: 'neutro' });
+    });
+    return b;
+  }
+  function tvBlocosRevisoes(d) {
+    const b = [];
+    const tecP = p => p.tecnico || 'sem técnico';
+    tvSecaoLista(b, 'Revisões da ordenhadeira', d.revisoes, r => tvLinha({ nome: r.p.nome, local: r.p.linha || '',
+      det: (r.os ? numOS(r.os.numero) + (statusOS(r.os) === 'aberta' ? ' aberta' : ' marcada p/ ' + ddmmISO(r.os.agendadaPara || r.os.data)) : 'Revisão semestral') + ' · ' + tecP(r.p),
+      tag: tvVence(r.dias), tagCls: r.dias < 0 ? 'ruim' : 'atencao' }), d.revVenc ? 'ruim' : 'atencao');
+    tvSecaoLista(b, 'Trocas do plano preventivo', d.trocas, ({ p, it }) => tvLinha({ nome: p.nome, local: p.linha || '',
+      det: it.comp.nome + (it.osAtiva ? ' · ' + numOS(it.osAtiva.numero) + (statusOS(it.osAtiva) === 'aberta' ? ' aberta' : ' marcada') : '') + ' · ' + tecP(p),
+      tag: tvVence(it.dias), tagCls: it.dias < 0 ? 'ruim' : 'atencao' }), d.trocVenc ? 'ruim' : 'atencao');
+    return b;
+  }
+  function tvRotuloDia(iso, hoje) {
+    const k = Math.round((new Date(iso + 'T12:00:00') - new Date(hoje + 'T12:00:00')) / 86400000);
+    return k === 0 ? 'Hoje' : k === 1 ? 'Amanhã' : DIAS_CURTO[diaSemanaISO(iso)] + ' ' + iso.slice(8, 10);
+  }
+  function tvBlocosSemana(d) {
+    const b = [];
+    const quando = tvRotuloDia(d.amanha, d.hoje), longo = quando === 'Amanhã' ? 'Amanhã' : DIAS_LONGO[diaSemanaISO(d.amanha)].replace(/^./, c => c.toUpperCase());
+    if (d.osAmanha.length) {
+      tvGrupos(b, tvSecao(longo + ' · ' + ddmmISO(d.amanha), d.osAmanha.length), tvPorTecnico(d.osAmanha),
+        o => tvLinha({ hora: turnoTxt(o), nome: o.produtorNome || 'Produtor', local: tvLocal(o.produtorId), det: tvDet(o), urgente: o.urgencia === 'urgente' }),
+        g => plural(g.lista.length, 'visita', 'visitas'));
+      // o que separar: peças e quantidades da lista "Levar" e os componentes a trocar, somados por técnico
+      const grupos = [];
+      tvPorTecnico(d.osAmanha).forEach(g => {
+        const itens = new Map();
+        g.lista.forEach(o => {
+          const lista = [];
+          (Array.isArray(o.levar) ? o.levar : []).forEach(i => { const desc = String((i && i.descricao) || '').trim(); if (desc) lista.push({ desc, qtd: i.qtd == null || i.qtd === '' || isNaN(Number(i.qtd)) ? null : Number(i.qtd) }); });
+          const nomes = o.componentesNomes || {};
+          (Array.isArray(o.componentesTrocados) ? o.componentesTrocados : []).forEach(id => {
+            const n = (compPorId(id) || {}).nome || nomes[id];
+            if (n && !lista.some(x => normalizarBusca(x.desc).includes(normalizarBusca(n)))) lista.push({ desc: n, qtd: null });
+          });
+          lista.forEach(x => {
+            const k = normalizarBusca(x.desc);
+            const it = itens.get(k) || { desc: x.desc, qtd: 0, temQtd: false, prods: [] };
+            if (x.qtd != null) { it.qtd += x.qtd; it.temQtd = true; }
+            const pn = primeiroNome(o.produtorNome || '');
+            if (pn && !it.prods.includes(pn)) it.prods.push(pn);
+            itens.set(k, it);
+          });
+        });
+        if (itens.size) grupos.push({ nome: g.nome, lista: [...itens.values()].sort((a, c) => a.desc.localeCompare(c.desc)) });
+      });
+      if (grupos.length) tvGrupos(b, tvSecao('Separar para ' + (quando === 'Amanhã' ? 'amanhã' : longo.toLowerCase()), null, 'atencao'), grupos,
+        it => tvLinha({ hora: it.temQtd ? qtdTxt(it.qtd) : '—', nome: it.desc, det: it.prods.join(', '), cls: 'separar' }));
+    }
+    // grade da semana: técnicos × dias, com o número de visitas (para ver quem tem espaço para encaixar chamado)
+    if (d.grade.tecs.length && d.grade.total) {
+      const n = d.grade.dias.length;
+      const linhaGrade = (cls, celulas) => { const g = itEl('div', 'tv-grade ' + cls); g.style.setProperty('--dias', n); celulas.forEach(([t, c]) => g.appendChild(itEl('span', c || '', t))); return g; };
+      const cabDias = () => linhaGrade('cab', [['Técnico']].concat(d.grade.dias.map(iso => [iso === d.hoje ? 'Hoje' : DIAS_CURTO[diaSemanaISO(iso)] + ' ' + iso.slice(8, 10)])));
+      const sec = tvSecao('Semana · visitas por técnico'), cont = cabDias();
+      d.grade.tecs.forEach((t, i) => {
+        const l = linhaGrade('', [[t.nome, 'nome']].concat(t.n.map(x => x === 0 ? ['livre', 'livre'] : x >= tvAgendaMax ? [x + ' cheio', 'cheio'] : [String(x), ''])));
+        b.push(i ? { el: l, cab: cont } : { el: tvJunto(sec, cabDias(), l) });
+      });
+    }
+    return b;
+  }
+  function tvTudoEmDia() {
+    const box = itEl('div', 'tv-ok');
+    box.append(itEl('div', 'tv-ok-ico', '✓'), itEl('div', 'tv-ok-tit', 'Tudo em dia'), itEl('div', 'tv-ok-sub', 'Nada atrasado nem pendente na Manutenção.'));
+    return box;
+  }
+  // telas da vez: as que estão ligadas e têm alguma coisa; sem nada atrasado nem pendente, "Tudo em dia" abre a roda
+  function tvTelasDoMomento(d) {
+    const tem = { atrasadas: d.atrasadas.length + d.hojeTodas.length, pendencias: d.chamados.length + d.encs.length + d.anot.length, revisoes: d.revisoes.length + d.trocas.length, semana: d.osAmanha.length + d.grade.total };
+    const fazer = { atrasadas: tvBlocosAtrasadas, pendencias: tvBlocosPendencias, revisoes: tvBlocosRevisoes, semana: tvBlocosSemana };
+    const telas = TV_TELAS.filter(([id]) => tvCfg.telas[id] && tem[id]).map(([id, nome]) => ({ id, nome, blocos: () => fazer[id](d) }));
+    const nadaPendente = !d.atrasadas.length && !d.chamados.length && !d.encs.length && !d.anot.length && !d.revVenc && !d.trocVenc;
+    if (nadaPendente) telas.unshift({ id: 'ok', nome: 'Tudo em dia', especial: tvTudoEmDia });
+    else if (!telas.length) telas.push({ id: 'vazio', nome: 'Manutenção', especial: () => {
+      const box = itEl('div', 'tv-ok');
+      box.append(itEl('div', 'tv-ok-sub', 'Nada para mostrar nas telas escolhidas. Os números de cima continuam valendo.'));
+      return box;
+    } });
+    return telas;
+  }
+
+  // ---------- páginas: o que não cabe vai para a próxima (nunca barra de rolagem) ----------
+  function tvPaginar(blocos) {
+    const e = tvEl, u = tvU(), H = e.area.clientHeight, W = e.area.clientWidth;
+    tvNcol = W >= u * 100 ? 2 : 1;
+    const gap = u * 3, colW = (W - gap * (tvNcol - 1)) / tvNcol;
+    const m = e.medir;
+    m.style.width = colW + 'px';
+    m.textContent = '';
+    const cabs = [];
+    blocos.forEach(b => { m.appendChild(b.el); if (b.cab && !cabs.includes(b.cab)) { cabs.push(b.cab); m.appendChild(b.cab); } });
+    const hs = blocos.map(b => b.el.offsetHeight), hc = new Map(cabs.map(c => [c, c.offsetHeight]));
+    m.textContent = '';
+    const colunas = [];
+    let col = [], h = 0;
+    blocos.forEach((b, i) => {
+      if (col.length && h + hs[i] > H) { colunas.push(col); col = []; h = 0; }
+      if (!col.length && b.cab) { col.push(b.cab.cloneNode(true)); h += hc.get(b.cab); }
+      col.push(b.el);
+      h += hs[i];
+    });
+    if (col.length) colunas.push(col);
+    const paginas = [];
+    for (let i = 0; i < colunas.length; i += tvNcol) paginas.push(colunas.slice(i, i + tvNcol));
+    return paginas.length ? paginas : [[]];
+  }
+  function tvPintarPagina(t, pagina) {
+    const area = tvEl.area;
+    area.textContent = '';
+    if (t.especial) { area.appendChild(t.especial()); return; }
+    const cols = itEl('div', 'tv-cols');
+    cols.style.setProperty('--ncol', tvNcol);
+    (pagina || []).forEach(c => { const col = itEl('div', 'tv-col'); c.forEach(el => col.appendChild(el)); cols.appendChild(col); });
+    area.appendChild(cols);
+  }
+  // passo = true: vai para a próxima página (ou para a próxima tela)
+  function tvRender(passo) {
+    if (!tvEl || tvNoite || !tvDadosIniciados || !tvConferirProntas()) return;
+    try {
+      const d = tvDados();
+      tvPintarKpis(d);
+      const telas = tvTelasDoMomento(d);
+      let i = telas.findIndex(t => t.id === tvTelaId);
+      if (i < 0) { i = 0; tvPagina = 0; }
+      else if (passo) {
+        if (tvPagina + 1 < tvPaginas) tvPagina++;
+        else { tvPagina = 0; i = (i + 1) % telas.length; }
+      }
+      const t = telas[i];
+      tvTelaId = t.id;
+      const paginas = t.especial ? [null] : tvPaginar(t.blocos());
+      tvPaginas = paginas.length;
+      if (tvPagina >= tvPaginas) tvPagina = 0;
+      tvEl.cabTela.textContent = (i + 1) + '/' + telas.length + ' · ' + t.nome;
+      tvEl.cabPag.textContent = tvPaginas > 1 ? 'Página ' + (tvPagina + 1) + ' de ' + tvPaginas : '';
+      tvPintarPagina(t, paginas[tvPagina]);
+      tvUltimoOk = Date.now();
+    } catch (e) { extraErro(e); }   // se algo falhar, a tela continua com o que já mostrava
+  }
+  function tvAgendarTroca() {
+    clearTimeout(tvTimerTroca);
+    tvTimerTroca = tvNoite ? null : setTimeout(() => { tvRender(true); tvAgendarTroca(); }, tvCfg.troca * 1000);
+  }
+  function tvAgendarRender() {
+    if (!MODO_TV || tvRenderAgendado) return;
+    tvRenderAgendado = true;
+    setTimeout(() => { tvRenderAgendado = false; tvRender(false); if (!tvTimerTroca && !tvNoite && tvDadosIniciados) tvAgendarTroca(); }, 300);
+  }
+
   // ---------- boot ----------
+  if (MODO_TV) tvComecar();
   showView('entrada');
   const saudacao = renderGreeting();
   initAgenda();
