@@ -3676,6 +3676,7 @@
     /* a faixa azul do Início e da entrada vai de ponta a ponta (a cor é pintada para os dois lados) */
     body:is([data-view="home"], [data-view="entrada"]) .hero-banner { margin-left: -24px; margin-right: -24px; padding-left: 24px !important; padding-right: 24px !important;
       overflow: visible; box-shadow: 0 0 0 100vmax var(--brand); clip-path: inset(0 -100vmax); }
+    .pd-hero { margin-left: -24px; margin-right: -24px; }
     .topo { padding-left: 16px; padding-right: 16px; }
 
     /* barra de baixo: no meio, com os botões mais separados */
@@ -3770,4 +3771,34 @@
     body.lado-a-lado .lista > :is(.produtor-card, .os-card).aberto { border-color: var(--accent) !important; }
     body.lado-a-lado .fab { right: auto; left: calc(max(24px, 50% - 596px) + 312px); }
     body.lado-a-lado #view-produtores > .exportar-excel { margin-bottom: 80px !important; }
+  }
+
+  /* ---------- Modo cliente (o olho do topo) ---------- */
+  .topo-dir { justify-self: end; display: flex; align-items: center; }
+  .mc-olho { position: relative; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  .topo-olho { align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0; border: none; background: none;
+    color: var(--ink-soft); border-radius: 12px; cursor: pointer; }
+  .topo-olho .ic { width: 22px; height: 22px; }
+  /* o olho é do tablet; numa tela menor só aparece se o modo já estiver ligado, para dar para desligar */
+  .mc-olho { display: none; }
+  html.modo-cliente body:not(.sem-olho) .mc-olho { display: inline-flex; }
+  @media (min-width: 720px) and (min-device-width: 600px) and (min-device-height: 600px) { body:not(.sem-olho) .mc-olho { display: inline-flex; } }
+  html.modo-cliente .topo { grid-template-columns: minmax(88px, 1fr) auto minmax(88px, 1fr); }
+  html.modo-cliente .topo-acao[hidden] { display: none !important; }
+  body[data-view="home"] .hero-olho { color: #FFFFFF; }
+  .hero-olho .ic { width: 20px; height: 20px; }
+  .mc-aviso { display: none; }
+  html.modo-cliente .mc-aviso { display: block; font-size: 11px; font-weight: 600; line-height: 1.2; }
+  html.modo-cliente .topo-mc { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; color: var(--accent-txt); pointer-events: none; }
+  html.modo-cliente .topo-titulo { padding-bottom: 13px; line-height: 1.2; }
+  html.modo-cliente .hero-mc { margin-top: 1px; color: #FFFFFF; opacity: 0.85; }
+  html.modo-cliente .topo-olho { color: var(--accent-txt); background: var(--accent-suave); }
+  html.modo-cliente .hero-olho { background: rgba(255, 255, 255, 0.26); }
+  /* segurando para desligar: enche de baixo para cima em 2 segundos */
+  .mc-olho::before { content: ''; position: absolute; inset: 0; background: currentColor; opacity: 0.28; transform: scaleY(0); transform-origin: bottom; pointer-events: none; }
+  .mc-olho.segurando::before { transform: scaleY(1); transition: transform 2s linear; }
+  html.modo-cliente .mc-esconde, html.modo-cliente .abrir-admin, html.modo-cliente .abrir-config { display: none !important; }
+  @media (max-width: 380px) {
+    html.modo-cliente .topo { grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr); }
+    html.modo-cliente .topo:has(.topo-acao:not([hidden])) .topo-titulo { max-width: calc(100vw - 200px); }
   }

@@ -188,5 +188,12 @@ Um monitor no setor, ligado o dia todo, mostrando o que está atrasado e pendent
 
 Bom saber: com o usuário da tela os dados chegam em até 30 segundos (ele não usa o tempo real, que mandaria a OS inteira, com valores). Ela recarrega sozinha de madrugada e quando sai versão nova. Fora do horário, um toque ou uma tecla acende por 1 minuto.
 
+## Tablet e Modo cliente
+
+- **Tablet:** de 720px de largura para cima o conteúdo, os formulários e as janelas usam a largura da tela (bloco TABLET no fim do `css/app.css`). Só vale quando a tela tem 600px ou mais nos dois lados, então o celular deitado continua como antes. Deitado (1024px ou mais), Produtores e Ordens mostram a lista à esquerda e a ficha à direita (`MQ_LADO` e `arrumarTelas` no `js/app.js`).
+- **Assinatura:** os traços ficam guardados como pontos e são desenhados de novo, na mesma proporção, quando o quadro muda de tamanho. No tablet o quadro tem a proporção do espaço dela no PDF.
+- **Modo cliente:** o olho no topo (só no tablet, para quem vê custos ou comissões) esconde custo, margem, lucro e comissão em todas as telas e deixa só o preço de venda. Um toque liga; para desligar, segure o olho por 2 segundos. Fica ligado no aparelho (`auriverde_modo_cliente`). A Administração e as Configurações ficam fechadas enquanto ele está ligado. Só muda o que aparece: o que é gravado continua igual.
+- Ao criar uma tela com custo, margem ou lucro, use `veCustos()` (o que pode aparecer agora); `temCustos()` é só a permissão da pessoa.
+
 ## Nunca coloque no config.js
 A chave **service_role / secret** nem a senha do banco. Nem a chave **privada** VAPID dos avisos (só a pública vai lá).

@@ -8,7 +8,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.10';
+  const APP_VERSAO = '2026.11.28.11';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -151,6 +151,10 @@
   // usuário da tela nunca grava, mesmo que abra o app fora do ./?tv
   const soLeitura = () => MODO_TV || (!!acesso && acesso.papel === 'tela');
   if (MODO_TV) document.documentElement.classList.add('modo-tv');
+  // Modo cliente (mostrar o tablet para o produtor): esconde custo, margem, lucro e comissão em todas as telas, mesmo do
+  // Administrador. Fica ligado neste aparelho até segurar o olho do topo por 2 segundos. Só muda o que aparece: nada do que é gravado.
+  const CLIENTE_KEY = 'auriverde_modo_cliente';
+  let modoCliente = !MODO_TV && (() => { try { return localStorage.getItem(CLIENTE_KEY) === '1'; } catch (e) { return false; } })();
   const DEMO_COLECOES = ['produtores', 'ordens', 'encaminhamentos', 'vendas', 'calculos', 'sistema', 'atividades', 'estoque', 'orcamentos', 'avisos', 'avisos-tecnicos', 'anotacoes', 'agenda-tokens'];
   function caminhoFisico(c) {
     if (!DEMO_ATIVO) return c;
@@ -762,7 +766,7 @@
 
   async function salvarCalculoHistorico() {
     const custo = parseMoney(custoEl.value);
-    if (!custo) { avisar('Informe o custo antes de salvar no histórico.'); return; }
+    if (!custo) { avisar(modoCliente ? 'Escolha um produto do catálogo antes de salvar no histórico.' : 'Informe o custo antes de salvar no histórico.'); return; }
     const aliquota = aliquotaDaOrigem(origem);
     const margemAuriverde = margemDoCalculo();
     const valorIcms = custo * (aliquota / 100);
@@ -3006,7 +3010,7 @@
         opcoesMarcas(q('.it-marca'), '');
         q('.it-custo').value = '';
         q('.it-preco').value = fmtMoedaCampo(it.precoUnit);
-        avisoRapido('Preço de venda (tabela própria): o custo fica em branco.');
+        avisoRapido(veCustos() ? 'Preço de venda (tabela própria): o custo fica em branco.' : 'Preço de venda da tabela própria.');
       } else {
         let marca = marcaComNome(c.marca), id = marca ? marca.id : '';
         if (!marca && c.marca && nivel('calc') >= 2) id = criarMarca(c.marca, c.origem);
@@ -3149,7 +3153,7 @@
     const p = produtores.find(x => x.id === v.produtorId);
     $('vd-produtor').textContent = nomeProdutorDaVenda(v);
     $('vd-sub').textContent = (Number(v.numero) > 0 ? numVenda(v.numero) + ' · ' : '') + fmtDate(v.data) + (localDoProdutor(p) ? ' · ' + localDoProdutor(p) : '');
-    const deOnde = v.origem === 'os' ? 'Veio da ' + numOS(v.osNumero) + ' ›' : v.origem === 'orcamento' ? 'Veio do ' + numOrc(v.orcamentoNumero) + ' ›' : v.origem === 'calculadora' ? 'Veio da Calculadora de lucro' : '';
+    const deOnde = v.origem === 'os' ? 'Veio da ' + numOS(v.osNumero) + ' ›' : v.origem === 'orcamento' ? 'Veio do ' + numOrc(v.orcamentoNumero) + ' ›' : v.origem === 'calculadora' ? (modoCliente ? 'Veio da Calculadora' : 'Veio da Calculadora de lucro') : '';
     $('vd-origem').textContent = deOnde;
     $('vd-origem').hidden = !deOnde;
     $('vd-origem').disabled = v.origem === 'calculadora';
@@ -3390,6 +3394,7 @@
     limiteCCS: [1, 100000, 'o limite de CCS'], limiteCPP: [1, 100000, 'o limite de CPP'], agendaMaxDia: [1, 30, 'o máximo de visitas por dia (de 1 a 30)']
   };
   async function abrirConfig(foco) {
+    if (modoCliente) { avisar('Para abrir as Configurações, desligue o Modo cliente (segure o olho do topo por 2 segundos).'); return; }
     CFG_CAMPOS.forEach(([id, k]) => { $(id).value = numTxt(config[k]); });
     cfgBase = config.comissaoBase === 'lucro' ? 'lucro' : 'venda';
     pintarCfgBase();
@@ -3597,7 +3602,7 @@
           ]
         }
       ].filter(a => a.nome !== 'Comissões' || podeVer('comissoes'))
-        .map(a => veCustos() ? a : { ...a, colunas: a.colunas.filter(c => !['custo', 'custoUnit', 'lucro', 'margem'].includes(c.key)) }));
+        .map(a => veCustos() ? a : { ...a, colunas: a.colunas.filter(c => !['custo', 'custoUnit', 'lucro', 'margem'].includes(c.key) && !(modoCliente && ['comissao', 'recebida'].includes(c.key))) }));
       const arquivo = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const mes = $('vendas-mes').value;
       try {
@@ -6281,7 +6286,7 @@
     { id: 'veterinaria', nome: 'Veterinária', sub: 'Atendimentos, sanidade e reprodução', modulos: ['veterinaria'] },
     { id: 'qualidade', nome: 'Qualidade do leite', sub: 'Captação, média de leite e Mais Leite Saudável', modulos: ['leite', 'pmls'] },
     { id: 'nutricao', nome: 'Nutrição', sub: 'Dieta, cocho, escore corporal e forragem', modulos: ['nutricao'] },
-    { id: 'comercial', nome: 'Vendas', sub: 'Calculadora de lucro, orçamentos e vendas', modulos: ['calc', 'vendas', 'comissoes'] }
+    { id: 'comercial', nome: 'Vendas', get sub() { return modoCliente ? 'Calculadora, orçamentos e vendas' : 'Calculadora de lucro, orçamentos e vendas'; }, modulos: ['calc', 'vendas', 'comissoes'] }
   ];
   const SETOR = Object.fromEntries(SETORES.map(s => [s.id, s]));
   const TODOS_SETORES = SETORES.map(s => s.id);
@@ -6313,6 +6318,10 @@
   var entrouNestaSessao = false, registroDonoFeito = false, timerEntrada = null;
 
   function nivel(m) {
+    if (modoCliente && (m === 'custos' || m === 'comissoes')) return 0;
+    return nivelReal(m);
+  }
+  function nivelReal(m) {
     if (moduloDesligado(m)) return 0;
     if (acesso.admin) return 3;
     if (acesso.estado !== 'ativo') return 0;
@@ -6329,7 +6338,8 @@
   }
   function ehAdmin() { return !!acesso.admin; }
   // custo, margem e lucro: só o Administrador e quem tem a permissão "custos"
-  function veCustos() { return ehAdmin() || nivel('custos') >= 1; }
+  function temCustos() { return ehAdmin() || nivelReal('custos') >= 1; }   // a permissão da pessoa
+  function veCustos() { return !modoCliente && temCustos(); }             // o que pode aparecer na tela agora
   function semCustosOS(v) { return veCustos() || !v.pecas ? v : { ...v, pecas: v.pecas.map(({ custoUnit, margem, aliquota, ...x }) => x) }; }
   function permDoUsuario(u) {
     if (u.papel === 'tela') return { ...PAPEIS.tela.perm };   // fixas: não dá para ajustar
@@ -6361,6 +6371,7 @@
     MODULOS.forEach(([k]) => { for (let n = 1; n <= 3; n++) b.toggle('sem-' + k + '-' + n, nivel(k) < n); });
     Object.keys(SINTETICOS).forEach(k => { for (let n = 1; n <= 3; n++) b.toggle('sem-' + k + '-' + n, nivel(k) < n); });
     b.toggle('sem-admin', !ehAdmin());
+    b.toggle('sem-olho', !podeModoCliente());
     b.toggle('so-proprias', !!acesso.soProprias);
   }
   // tela aberta que a pessoa não pode mais ver → volta para o Início
@@ -6368,7 +6379,7 @@
     produtores: 'produtores', produtor: 'produtores', rota: 'produtores', leite: 'leite', medias: 'leite', pmls: 'pmls', ordens: 'visitas', preventivas: 'visitas', painel: 'painel' };
   function conferirTelaAtual() {
     const v = document.body.dataset.view;
-    if (v === 'admin' && !ehAdmin()) showView('home');
+    if (v === 'admin' && (!ehAdmin() || modoCliente)) showView('home');
     else if (v === 'setor' && setorAberto && !podeVerSetor(setorAberto)) showView('home');
     else if (MODULO_DA_VIEW[v] && !podeVer(MODULO_DA_VIEW[v])) { if (currentProdutorId) closeProdutorDetail(); showView('home'); }
   }
@@ -6609,6 +6620,7 @@
 
   function abrirAdmin() {
     if (!ehAdmin()) return;
+    if (modoCliente) { avisar('Para abrir a Administração, desligue o Modo cliente (segure o olho do topo por 2 segundos).'); return; }
     iniciarAdminDados();
     renderAdmin();
     showView('admin');
@@ -9654,7 +9666,7 @@
       else {
         pr.textContent = fmt(precoVendaDoItem(x));
         const s = document.createElement('small');
-        s.textContent = x.precoFinal ? 'tabela de venda' : 'custo ' + fmt(x.custo);
+        s.textContent = x.precoFinal ? 'tabela de venda' : veCustos() ? 'custo ' + fmt(x.custo) : '';
         pr.appendChild(s);
       }
       b.addEventListener('click', () => abrirPecaDoCatalogo(x));
@@ -10489,7 +10501,7 @@
       { t: 'Faturamento de vendas', v: fmt(d.faturamento), s: plural(d.nVendas, 'venda', 'vendas') },
       { t: 'Comissão', v: fmt(d.comissao), s: 'das vendas do período' },
       { t: 'Orçamentos gerados', v: String(d.orcamentos), s: 'no período' }
-    ];
+    ].filter(k => !(modoCliente && k.t === 'Comissão'));
   }
   const periodoTxt = d => fmtDate(d.per.ini) + ' a ' + fmtDate(d.per.fim) + (d.tec ? ' · ' + pnNome(d.tec) : ' · todos os técnicos');
   function abrirPainel() {
@@ -13925,7 +13937,7 @@
     $('om-itens-dica').textContent = omItens === 'resumido'
       ? 'Uma linha com o valor total e, embaixo, as linhas de descrição sem valor (como no orçamento do Anselmo).'
       : omItens === 'itens' ? 'Uma linha para cada item, com quantidade e preço de venda (cabem ' + LINHAS_MODELO + ' linhas).'
-      : 'Uma linha para cada grupo, com o preço do grupo já com a margem.';
+      : 'Uma linha para cada grupo, com o preço do grupo' + (modoCliente ? '.' : ' já com a margem.');
   }
   // descrição certeira, tirada das peças do PDF: "ORDENHA CANALIZADA ORDEMAX 2X4", "COM MEDIÇÃO E EXTRAÇÃO",
   // "8 CONJUNTOS", "COM PROGRAMADOR DE LIMPEZA" e os equipamentos principais (bomba, motor, boiler…)
@@ -14548,7 +14560,7 @@
     vdVoltarPara = 'vendas';
     abrirFormVenda({ ...registro, id: vid }, { voltarPara: 'venda' });
     vendaFormSalva = true;
-    avisoRapido('Orçamento aprovado. Confira o pagamento e a comissão.');
+    avisoRapido(modoCliente ? 'Orçamento aprovado. Confira o pagamento.' : 'Orçamento aprovado. Confira o pagamento e a comissão.');
   }
   $('oc-aprovar').addEventListener('click', () => { const o = orcAberto(); if (o) aprovarOrcamento(o); });
 
@@ -14973,8 +14985,8 @@
     }
     const total = fmt(totalConforto());
     const final = !!FORNECEDORES_CONFORTO[ccForn].precoFinal;
-    $('cz-tot-rot').textContent = final ? 'Total (preço de venda, tabela própria)' : 'Total (custo do fornecedor)';
-    $('cz-tot-dica').textContent = final ? 'Preços de venda (tabela própria): o orçamento não soma margem nem ICMS.' : 'A margem e o ICMS entram no próximo passo.';
+    $('cz-tot-rot').textContent = final ? 'Total (preço de venda, tabela própria)' : veCustos() ? 'Total (custo do fornecedor)' : 'Total (preço de venda)';
+    $('cz-tot-dica').textContent = modoCliente ? '' : final ? 'Preços de venda (tabela própria): o orçamento não soma margem nem ICMS.' : 'A margem e o ICMS entram no próximo passo.';
     $('cc-total').textContent = total;
     $('cz-barra-total').textContent = total;
     $('cz-barra-qtd').textContent = sel.length ? plural(sel.length, 'item', 'itens') + ' · ver resumo' : 'Nenhum item escolhido';
@@ -15772,8 +15784,9 @@
     if (c.avulsa) { calcCat = null; if (c.texto) { produtoEl.value = c.texto; saveCalcState(); } return; }
     calcCat = c;
     produtoEl.value = nomeItemCatalogo(c);
-    if (!veCustos()) {
+    if (!temCustos() || (modoCliente && (c.precoFinal || c.semPreco))) {
       // sem a permissão de custos: leva o nome e a origem e mostra só o preço de venda
+      // (no Modo cliente o custo entra escondido na conta, e o preço de venda aparece grande como sempre)
       custoEl.value = '';
       selectedBrandId = null;
       renderBrands();
@@ -15807,7 +15820,7 @@
       if (calcCat.semPreco) { avisar('Este item está com o preço a definir. Abra a venda ou o orçamento e escolha ele no catálogo.'); return null; }
       return itemDoCatalogo(calcCat, m);
     }
-    if (!(custo > 0)) { avisar('Informe o custo antes de adicionar.'); return null; }
+    if (!(custo > 0)) { avisar(modoCliente ? 'Escolha um produto do catálogo antes de adicionar.' : 'Informe o custo antes de adicionar.'); return null; }
     const marca = brands.find(b => b.id === selectedBrandId);
     return { pecaId: calcCat ? calcCat.pecaId : null, catId: calcCat ? calcCat.id : null, codigo: calcCat ? calcCat.codigo : '', categoria: calcCat ? calcCat.categoria : categoriaPorPalavra(produto),
       produto, unidade: calcCat ? calcCat.unidade : 'un', marcaId: marca ? marca.id : '', marcaNome: marca ? marca.name : '', origem, aliquota: aliquotaDaOrigem(origem),
@@ -19946,7 +19959,7 @@
   // ---------- barra fina no topo das telas internas ----------
   const TITULO_TELA = {
     admin: 'Administração', setor: () => (SETOR[setorAberto] || {}).nome || 'Setor', preventivas: 'Plano preventivo', calctec: 'Calculadoras técnicas', estoque: 'Estoque', painel: 'Painel', ordens: 'Ordens de serviço',
-    mais: 'Mais', encaminhamentos: 'Tarefas', calc: 'Calculadora de margem', historico: 'Histórico de cálculos', produtores: 'Produtores',
+    mais: 'Mais', encaminhamentos: 'Tarefas', calc: () => modoCliente ? 'Calculadora de preço' : 'Calculadora de margem', historico: 'Histórico de cálculos', produtores: 'Produtores',
     rota: 'Rota do dia', produtor: 'Produtor', vendas: 'Vendas', 'venda-form': 'Registrar venda', venda: 'Venda', orcamento: 'Orçamento', leite: 'Média de leite',
     medias: 'Médias de leite', pmls: 'Mais Leite Saudável'
   };
@@ -19975,6 +19988,73 @@
   }
   $('topo-voltar').addEventListener('click', () => { if (topoVoltarAlvo) topoVoltarAlvo.click(); });
   $('topo-acao').addEventListener('click', () => { if (topoAcaoAlvo) topoAcaoAlvo.click(); });
+
+  // ---------- Modo cliente: o olho do topo ----------
+  // Um toque liga. Para desligar é preciso segurar 2 segundos, para o produtor não desligar sem querer.
+  // O botão só existe para quem vê custos ou comissões (ou se o modo já está ligado neste aparelho).
+  function podeModoCliente() { return acesso.estado === 'ativo' && (modoCliente || temCustos() || nivelReal('comissoes') >= 1); }
+  function pintarModoCliente() {
+    document.documentElement.classList.toggle('modo-cliente', modoCliente);
+    document.querySelectorAll('.mc-olho').forEach(b => {
+      b.setAttribute('aria-pressed', modoCliente ? 'true' : 'false');
+      b.setAttribute('aria-label', modoCliente ? 'Modo cliente ligado. Segure 2 segundos para desligar' : 'Ligar o Modo cliente');
+    });
+    // textos fixos que falam de lucro, margem ou comissão (data-mc traz o texto do Modo cliente)
+    document.querySelectorAll('[data-mc]').forEach(el => {
+      if (el.dataset.mcAntes == null) { if (!modoCliente) return; el.dataset.mcAntes = el.textContent; }
+      el.textContent = modoCliente ? el.dataset.mc : el.dataset.mcAntes;
+    });
+  }
+  // refaz o que já estava desenhado na tela
+  function redesenharModoCliente() {
+    pintarModoCliente();
+    aplicarPermissoesNaTela();
+    if (acesso.estado !== 'ativo') return;
+    reentregar('vendas'); reentregar('calculos');
+    const v = document.body.dataset.view;
+    if (v === 'venda' && vendaAbertaId) renderVendaDetalhe();
+    if (v === 'orcamento') renderOrcDetalhe();
+    if (v === 'painel') renderPainel();
+    if (v === 'setor') renderSetor();
+    if (v === 'produtor' && currentProdutorId) ativarAbaFicha(abaFicha);
+    if (v === 'home') renderSetoresHome();
+    conferirTelaAtual();
+    atualizarTopo(document.body.dataset.view);
+  }
+  function mudarModoCliente(ligar) {
+    if (ligar === modoCliente) return;
+    modoCliente = ligar;
+    try { if (ligar) localStorage.setItem(CLIENTE_KEY, '1'); else localStorage.removeItem(CLIENTE_KEY); } catch (e) {}
+    redesenharModoCliente();
+    avisoRapido(ligar ? 'Modo cliente ligado. Para desligar, segure o olho por 2 segundos.' : 'Modo cliente desligado.');
+  }
+  document.querySelectorAll('.mc-olho').forEach(b => {
+    let timer = null, pulaClique = false;
+    const soltar = () => { clearTimeout(timer); timer = null; b.classList.remove('segurando'); };
+    const apertar = () => {
+      pulaClique = false;
+      if (!modoCliente || timer) return;
+      b.classList.add('segurando');
+      // o clique que vem quando o dedo sai do botão não pode ligar de novo
+      timer = setTimeout(() => { soltar(); pulaClique = true; try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {} mudarModoCliente(false); }, 2000);
+    };
+    b.addEventListener('pointerdown', e => { if (!e.button) apertar(); });
+    ['pointerup', 'pointercancel', 'pointerleave', 'blur', 'keyup'].forEach(t => b.addEventListener(t, soltar));
+    b.addEventListener('keydown', e => { if (modoCliente && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) apertar(); } });
+    b.addEventListener('contextmenu', e => e.preventDefault());
+    b.addEventListener('click', () => {
+      if (pulaClique) { pulaClique = false; return; }
+      if (modoCliente) avisoRapido('Para desligar, segure o olho por 2 segundos.');
+      else mudarModoCliente(true);
+    });
+  });
+  // ligou ou desligou em outra aba deste aparelho
+  window.addEventListener('storage', e => {
+    if (e.key !== CLIENTE_KEY || MODO_TV) return;
+    const agora = e.newValue === '1';
+    if (agora !== modoCliente) { modoCliente = agora; redesenharModoCliente(); }
+  });
+  pintarModoCliente();
 
   // ---------- voltar do celular (botão do Android e gesto de arrastar do iPhone) ----------
   // Sem isto, o voltar do aparelho fechava o app de qualquer tela. Agora ele faz o mesmo que a seta da barra;
