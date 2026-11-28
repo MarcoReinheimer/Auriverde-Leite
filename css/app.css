@@ -3665,3 +3665,109 @@
   .tv.noite { background: #000000; }
   .tv.noite > :not(.tv-noite-hora) { display: none !important; }
   .tv-noite-hora { position: absolute; transform: translate(-50%, -50%); font-size: calc(var(--u) * 3); color: #2C343B; font-variant-numeric: tabular-nums; }
+
+  /* =====================================================================
+     TABLET: aproveita a largura da tela (de 720px para cima).
+     Só vale quando a tela tem 600px ou mais nos dois lados: o celular deitado passa de 720px
+     de largura, mas continua como sempre. O mesmo corte está no app.js (MQ_LADO).
+     ===================================================================== */
+  @media (min-width: 720px) and (min-device-width: 600px) and (min-device-height: 600px) {
+    .wrap { max-width: 920px; padding-left: 24px; padding-right: 24px; }
+    /* a faixa azul do Início e da entrada vai de ponta a ponta (a cor é pintada para os dois lados) */
+    body:is([data-view="home"], [data-view="entrada"]) .hero-banner { margin-left: -24px; margin-right: -24px; padding-left: 24px !important; padding-right: 24px !important;
+      overflow: visible; box-shadow: 0 0 0 100vmax var(--brand); clip-path: inset(0 -100vmax); }
+    .topo { padding-left: 16px; padding-right: 16px; }
+
+    /* barra de baixo: no meio, com os botões mais separados */
+    .tabbar-inner { max-width: 640px; }
+    .tab, .tab-novo { flex: 1 1 0; }
+    .pd-tabbar { padding-left: max(8px, calc(50% - 320px)); padding-right: max(8px, calc(50% - 320px)); }
+
+    /* entrada e área do produtor: mais largas, sem esticar demais */
+    #view-entrada, #view-p-login { max-width: 640px; margin-left: auto; margin-right: auto; }
+
+    /* ---- janelas: mais largas e no meio da tela ---- */
+    .modal-backdrop { align-items: center; padding: 20px; }
+    .modal-sheet { max-width: 720px; border-radius: 20px; padding: 24px 24px 24px; }
+    .modal-sheet::before { display: none; }
+    .modal-sheet.modal-grande:not(.cz-sheet) { max-width: 860px; }
+    .cz-sheet.modal-sheet { max-width: 1240px; }
+    .cz-topo { padding-top: 16px; }
+    .novo-sheet.modal-sheet { max-width: 560px; }
+    .os-form.modal-sheet, .om-form.modal-sheet { padding: 20px 16px 0; }
+    .os-form .modal-actions, .om-form .modal-actions { margin-left: -16px; margin-right: -16px; padding: 12px 16px; }
+    .modal-sheet > :is(.ag-acoes, .sg-acoes, .vr-acoes, .lv-acoes) { margin-left: -24px; margin-right: -24px; padding-left: 24px; padding-right: 24px; flex-basis: calc(100% + 48px) !important; }
+
+    /* ---- campos lado a lado ----
+       O bloco vira uma linha que quebra: cada coisa ocupa a linha inteira, e os campos simples (um texto,
+       um número, uma data ou uma lista) ocupam meia. O campo que sobra sozinho estica até o fim. */
+    :is(.modal-sheet, .os-form .os-sec, .om-form .os-sec, .cf-corpo, .item-venda, #rf-campos, #mu-editavel,
+      :is(#view-calc, #view-venda-form, #view-leite) .card):has(> .field) { display: flex; flex-wrap: wrap; align-content: flex-start; column-gap: 10px; }
+    :is(.modal-sheet, .os-form .os-sec, .om-form .os-sec, .cf-corpo, .item-venda, #rf-campos, #mu-editavel,
+      :is(#view-calc, #view-venda-form, #view-leite) .card):has(> .field) > * { flex: 1 1 100%; min-width: 0; }
+    :is(.modal-sheet, .os-form .os-sec, .om-form .os-sec, .cf-corpo, .item-venda, #rf-campos, #mu-editavel,
+      :is(#view-calc, #view-venda-form, #view-leite) .card) > .field:has(> :is(input:not([type="checkbox"], [type="file"]), select, .money-input, .cat-campo)) { flex: 1 1 calc(50% - 6px); }
+    .os-form .os-sec > .os-assin-field { flex-basis: 100% !important; }
+    :is(.os-form, .om-form) .os-sec { padding-bottom: 12px; }
+    :is(.os-form, .om-form) .os-sec > :is(.field, .rate-row):last-child { margin-bottom: 0; }
+    /* na linha que quebra as margens não se juntam: o campo de cima já deixou o espaço */
+    .modal-sheet:has(> .field) > .cfg-grupo { margin-top: 10px !important; }
+
+    /* ---- listas: cartões em 2 colunas ---- */
+    .lista:not(.adm-lista):not(:empty) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; border: none; border-radius: 0; background: none; overflow: visible; }
+    .lista:not(.adm-lista) > * { margin: 0 !important; border: 1px solid var(--line) !important; border-radius: var(--raio) !important; background: var(--surface); }
+    .lista > .skel-lista { grid-column: 1 / -1; border: none !important; background: none; }
+    .es-lista:not(:empty), #vendas-lista, #orc-lista, #historico-list, #painel-revisoes-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    :is(#vendas-lista, #orc-lista, #historico-list, #painel-revisoes-list):not(:empty) { margin-bottom: 14px; }
+    :is(#vendas-lista, #orc-lista, #historico-list, #painel-revisoes-list) > * { margin: 0; }
+    /* catálogo: peças em 2 colunas (o título do grupo continua preso no alto) */
+    .pe-lista { display: flex; flex-wrap: wrap; align-content: flex-start; column-gap: 20px; }
+    .pe-lista > * { flex: 1 1 100%; min-width: 0; }
+    .pe-lista > .pe-item { flex: 0 1 calc(50% - 10px); }
+    #modal-cat .modal-sheet, #modal-levei .modal-sheet { max-width: 860px; }
+    /* atalhos de cada setor e do Mais em 2 colunas */
+    [data-setor-bloco]:not([hidden]) { display: flex; flex-wrap: wrap; column-gap: 12px; }
+    [data-setor-bloco] > * { flex: 1 1 100%; min-width: 0; }
+    [data-setor-bloco] > .nav-card { flex: 1 1 calc(50% - 8px); }
+    #view-mais > .card:has(> .mais-item) { display: flex; flex-wrap: wrap; column-gap: 24px; }
+    #view-mais > .card > .section-label { flex: 1 1 100%; }
+    #view-mais > .card > .mais-item { flex: 1 1 calc(50% - 14px); }
+    /* blocos da ficha (Dados pessoais, Endereço…) em 2 colunas */
+    #ficha-blocos { columns: 2; column-gap: 12px; }
+    #ficha-blocos > * { break-inside: avoid; }
+    /* a OS aberta tem muito texto e fotos: uma por linha */
+    #visita-list:not(:empty) { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* assinatura do produtor: quadro grande, na mesma proporção do espaço dela no PDF (não achata) */
+  @media (min-width: 720px) and (min-device-width: 600px) and (min-device-height: 600px) {
+    .os-assin-pad { height: 220px; }
+    @supports (aspect-ratio: 1) { .os-assin-pad { height: auto; aspect-ratio: 10 / 3; } }
+    .os-assin-linha { left: 28px; right: 28px; bottom: 24%; }
+    .os-assin-guia { bottom: calc(24% - 26px); }
+    .os-assin-img img { max-height: 120px; }
+    #vr-qtd { margin: 2px 0 0; }
+  }
+
+  /* tablet deitado: lista à esquerda (rola sozinha) e a ficha à direita */
+  .lado-vazio { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 320px; padding: 24px; text-align: center;
+    border: 1.5px dashed var(--line); border-radius: var(--raio); color: var(--ink-soft); }
+  .lado-vazio .ic { width: 28px; height: 28px; }
+  @media (min-width: 1024px) and (min-device-width: 600px) and (min-device-height: 600px) {
+    /* Início: mais largo, com os blocos do dia em 2 colunas */
+    body[data-view="home"] .wrap { max-width: 1120px; }
+    #home-manut:not([hidden]) { columns: 2; column-gap: 12px; }
+    #home-manut > * { break-inside: avoid; }
+    body.lado-a-lado .wrap { display: grid; grid-template-columns: 380px minmax(0, 1fr); column-gap: 20px; align-items: start; max-width: 1240px; padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+    body.lado-a-lado .wrap > * { grid-column: 1 / -1; min-width: 0; }
+    body.lado-a-lado .wrap > :is(#view-ordens, #view-produtores) { --lado-topo: calc(62px + env(safe-area-inset-top, 0px)); grid-column: 1; position: sticky; top: var(--lado-topo);
+      height: calc(100vh - var(--lado-topo) - 72px - env(safe-area-inset-bottom, 0px)); margin: 0 -6px; padding: 0 6px 8px; overflow-y: auto; overscroll-behavior: contain; }
+    html.com-faixas body.lado-a-lado .wrap > :is(#view-ordens, #view-produtores) { --lado-topo: calc(62px + var(--fx-h, 30px)); }
+    @supports (height: 1dvh) { body.lado-a-lado .wrap > :is(#view-ordens, #view-produtores) { height: calc(100dvh - var(--lado-topo) - 72px - env(safe-area-inset-bottom, 0px)); } }
+    body.lado-a-lado .wrap > :is(#view-produtor, #lado-vazio) { grid-column: 2; }
+    body.lado-a-lado :is(#view-ordens, #view-produtores) .lista:not(:empty) { grid-template-columns: minmax(0, 1fr); }
+    body.lado-a-lado :is(.produtor-card, .os-card).aberto { background: var(--accent-suave) !important; }
+    body.lado-a-lado .lista > :is(.produtor-card, .os-card).aberto { border-color: var(--accent) !important; }
+    body.lado-a-lado .fab { right: auto; left: calc(max(24px, 50% - 596px) + 312px); }
+    body.lado-a-lado #view-produtores > .exportar-excel { margin-bottom: 80px !important; }
+  }

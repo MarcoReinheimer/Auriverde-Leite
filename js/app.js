@@ -8,7 +8,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.9';
+  const APP_VERSAO = '2026.11.28.10';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -52,13 +52,42 @@
     leite: 'home', medias: 'home', pmls: 'home', vendas: 'mais', 'venda-form': 'mais', venda: 'mais', orcamento: 'mais',
     encaminhamentos: 'mais', mais: 'mais', ordens: 'ordens', preventivas: 'ordens', calctec: 'home', estoque: 'home', painel: 'mais'
   };
+  // Tablet deitado (e computador): em Produtores e em Ordens a lista fica à esquerda e a ficha aberta à direita.
+  // Em pé, e no celular, continua uma tela por vez. O mesmo corte está no css (TABLET).
+  const MQ_LADO = window.matchMedia('(min-width: 1024px) and (min-device-width: 600px) and (min-device-height: 600px)');
+  function listaAoLado(name) {
+    if (!MQ_LADO.matches) return '';
+    const lista = name === 'produtor' ? fichaVoltarPara : name;
+    return lista === 'produtores' || lista === 'ordens' ? lista : '';
+  }
+  function arrumarTelas(name) {
+    const lado = listaAoLado(name);
+    const listaVoltou = !!lado && lado !== name && $('view-' + lado).hidden;
+    VIEWS.forEach(v => { $('view-' + v).hidden = v !== name && v !== lado; });
+    $('lado-vazio').hidden = !lado || lado !== name;
+    $('lado-vazio-txt').textContent = lado === 'ordens' ? 'Toque numa OS para abrir aqui.' : 'Toque num produtor para abrir a ficha aqui.';
+    document.body.classList.toggle('lado-a-lado', !!lado);
+    if (listaVoltou && lado === 'ordens') renderOrdens();
+    marcarAbertoNaLista();
+    return lado;
+  }
+  // a linha da lista que está aberta do lado fica marcada
+  var osAbertaLado = null;
+  function marcarAbertoNaLista() {
+    const id = document.body.classList.contains('lado-a-lado') && !$('view-produtor').hidden ? currentProdutorId : null;
+    document.querySelectorAll('#produtor-list > .produtor-card').forEach(c => c.classList.toggle('aberto', !!id && c.dataset.abre === id));
+    document.querySelectorAll('#view-ordens .os-card').forEach(c => c.classList.toggle('aberto', !!id && c.dataset.abre === osAbertaLado));
+  }
+  // girou o tablet: arruma a tela que está aberta, sem sair dela
+  const aoGirarTela = () => { if (!MODO_TV && document.body.dataset.view) arrumarTelas(document.body.dataset.view); };
+  if (MQ_LADO.addEventListener) MQ_LADO.addEventListener('change', aoGirarTela); else if (MQ_LADO.addListener) MQ_LADO.addListener(aoGirarTela);
   function showView(name) {
     // sem acesso liberado, a única tela é a de entrada
     if (name !== 'entrada' && acesso && acesso.estado !== 'ativo') name = 'entrada';
-    VIEWS.forEach(v => { $('view-' + v).hidden = (v !== name); });
+    const lado = arrumarTelas(name);
     $('fab-add-produtor').hidden = (name !== 'produtores');
     document.body.dataset.view = name;
-    const abaDaBarra = name === 'setor' ? (setorAberto === 'comercial' ? 'mais' : 'home') : name === 'calctec' && ctVoltar === 'mais' ? 'mais' : name === 'estoque' && esVoltar === 'mais' ? 'mais' : TAB_DA_VIEW[name];
+    const abaDaBarra = name === 'setor' ? (setorAberto === 'comercial' ? 'mais' : 'home') : name === 'calctec' && ctVoltar === 'mais' ? 'mais' : name === 'estoque' && esVoltar === 'mais' ? 'mais' : TAB_DA_VIEW[lado || name];
     document.querySelectorAll('.tab').forEach(t => {
       const ativa = t.dataset.tab === abaDaBarra;
       t.classList.toggle('ativa', ativa);
@@ -1212,6 +1241,7 @@
     lista.forEach(p => {
       const card = document.createElement('div');
       card.className = 'produtor-card';
+      card.dataset.abre = p.id;
       card.innerHTML = '<div class="produtor-name"></div><div class="produtor-local" hidden></div><div class="produtor-meta"></div><div class="proxima" hidden></div><div class="selos-produtor" hidden></div>';
       pintarSelos(card.querySelector('.selos-produtor'), p, p.proximaRevisao ? ['selo-vencida'] : []);
       card.querySelector('.produtor-name').textContent = p.nome;
@@ -1241,6 +1271,7 @@
       card.addEventListener('click', () => openProdutor(p.id));
       container.appendChild(card);
     });
+    marcarAbertoNaLista();
     aoMudarRota();
     renderPainelRevisoes();
     // dados de produtor mudaram (aqui ou em outro aparelho): atualiza as telas de leite abertas
@@ -5432,6 +5463,7 @@
       $('mp-grafico').innerHTML = '';
     }
     currentProdutorId = pid;
+    osAbertaLado = opts.os || null;
     fichaVoltarPara = opts.voltar || 'produtores';
     abaFicha = opts.aba && podeVerAba(opts.aba) ? opts.aba : 'dados';
     const cab = $('produtor-proxima');
@@ -11234,10 +11266,15 @@
   });
 
   // assinatura do produtor (com o dedo)
+  // Os traços ficam guardados como pontos: se o quadro mudar de tamanho (girar o tablet), a assinatura
+  // é desenhada de novo, inteira e na mesma proporção.
   (function padAssinatura() {
     const cv = $('os-assin-canvas');
     const ctx = cv.getContext('2d');
     let desenhando = false, ult = null;
+    let tracos = [], base = null;          // pontos nas medidas do quadro em que a assinatura começou
+    let vista = { k: 1, x: 0, y: 0 };      // dessas medidas para o quadro de agora
+    let naTela = false;                    // o quadro estava à vista (para continuar à vista depois de girar)
     function ajustar() {
       const r = cv.getBoundingClientRect();
       if (!r.width) return;
@@ -11245,24 +11282,48 @@
       if (cv.width === Math.round(r.width * dpr) && cv.height === Math.round(r.height * dpr)) return;
       cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#14222C';
-      osAssinDesenhou = false;
-      $('os-assin-guia').hidden = false;
+      // no quadro grande do tablet o traço engrossa um pouco, para não sumir no PDF
+      ctx.lineWidth = 2.4 * Math.min(Math.max(r.width / 420, 1), 1.6); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#14222C';
+      if (!tracos.length) { base = null; vista = { k: 1, x: 0, y: 0 }; osAssinDesenhou = false; $('os-assin-guia').hidden = false; return; }
+      desenhando = false; ult = null;
+      enquadrar(r.width, r.height);
+      tracos.forEach(t => t.forEach((p, i) => { if (i) ligar(naVista(t[i - 1]), naVista(p)); }));
+      if (naTela) $('os-assin-pad').scrollIntoView({ block: 'center' });
     }
-    window.limparAssinatura = () => { ajustar(); ctx.clearRect(0, 0, cv.width, cv.height); osAssinDesenhou = false; $('os-assin-guia').hidden = false; };
+    // a assinatura inteira cabe no quadro novo, sem esticar
+    function enquadrar(w, h) {
+      let x0 = 0, y0 = 0, x1 = base.w, y1 = base.h;
+      tracos.forEach(t => t.forEach(p => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }));
+      const k = Math.min(w / (x1 - x0), h / (y1 - y0));
+      vista = { k, x: (w - (x1 - x0) * k) / 2 - x0 * k, y: (h - (y1 - y0) * k) / 2 - y0 * k };
+    }
+    const naVista = p => ({ x: p.x * vista.k + vista.x, y: p.y * vista.k + vista.y });
+    const naBase = p => ({ x: (p.x - vista.x) / vista.k, y: (p.y - vista.y) / vista.k });
+    const ligar = (a, b) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
+    window.limparAssinatura = () => { tracos = []; base = null; vista = { k: 1, x: 0, y: 0 }; ajustar(); ctx.clearRect(0, 0, cv.width, cv.height); osAssinDesenhou = false; $('os-assin-guia').hidden = false; };
     window.ajustarAssinatura = ajustar;
     const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-    cv.addEventListener('pointerdown', e => { ajustar(); desenhando = true; ult = pos(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+    cv.addEventListener('pointerdown', e => {
+      ajustar();
+      if (!base) { const r = cv.getBoundingClientRect(); base = { w: r.width, h: r.height }; }
+      desenhando = true; ult = pos(e);
+      tracos.push([naBase(ult)]);
+      try { cv.setPointerCapture(e.pointerId); } catch (x) {}
+      e.preventDefault();
+    });
     cv.addEventListener('pointermove', e => {
       if (!desenhando) return;
       const p = pos(e);
-      ctx.beginPath(); ctx.moveTo(ult.x, ult.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      ligar(ult, p);
+      tracos[tracos.length - 1].push(naBase(p));
       ult = p;
       if (!osAssinDesenhou) { osAssinDesenhou = true; $('os-assin-guia').hidden = true; }
       e.preventDefault();
     });
     const fim = () => { desenhando = false; ult = null; };
     cv.addEventListener('pointerup', fim); cv.addEventListener('pointercancel', fim); cv.addEventListener('pointerleave', fim);
+    if (window.ResizeObserver) new ResizeObserver(ajustar).observe(cv); else window.addEventListener('resize', ajustar);
+    if (window.IntersectionObserver) new IntersectionObserver(es => { naTela = es[es.length - 1].isIntersecting; }).observe(cv);
     $('os-assin-limpar').addEventListener('click', () => window.limparAssinatura());
     $('os-assin-refazer').addEventListener('click', () => {
       osAssinaturaAtual = null;
@@ -11766,7 +11827,7 @@
     if (!produtores.some(p => p.id === o.produtorId)) { avisar('O produtor desta OS não está na lista (pode ter sido arquivado).'); return; }
     osParaDestacar = o.id;
     manutSub = 'os';
-    openProdutor(o.produtorId, { aba: 'visitas', voltar: voltar || 'ordens' });
+    openProdutor(o.produtorId, { aba: 'visitas', voltar: voltar || 'ordens', os: o.id });
     renderManutSub();
     setTimeout(() => { if (osParaDestacar === o.id) destacarOS(o.id); }, 250);
   }
@@ -11777,6 +11838,7 @@
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'os-card os-st-' + st + (st === 'cancelada' ? ' cancelada' : '');
+    b.dataset.abre = o.id;
     b.innerHTML = '<span class="os-card-topo"><span class="os-urg" hidden>Urgente</span><span class="os-status"></span></span>' +
       '<span class="os-card-prod"></span><span class="os-card-linha l1"></span><span class="os-card-txt" hidden></span>';
     b.querySelector('.os-urg').hidden = !(o.urgencia === 'urgente' && osAtiva(o));
@@ -15907,6 +15969,7 @@
     lista.slice(0, 150).forEach(o => box.appendChild(cartaoOS(o, 'ordens')));
     $('os-vazio').hidden = lista.length > 0;
     $('os-vazio').textContent = !todas.length ? (migracaoFeita || ordensConfiavel ? 'Nenhuma ordem de serviço ainda. Toque em "+ Nova OS" ou abra um chamado.' : 'Carregando as ordens de serviço…') : 'Nenhuma OS com esses filtros.';
+    marcarAbertoNaLista();
     $('os-contagem').textContent = lista.length > 150 ? 'Mostrando 150 de ' + lista.length + '. Use os filtros para achar as outras.' : (lista.length ? plural(lista.length, 'OS', 'OS') + ' na lista' : '');
   }
   const DIAS_SEM = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
@@ -15934,7 +15997,7 @@
       q.classList.toggle('atraso', l.some(osAtrasada));
       b.setAttribute('aria-label', DIAS_SEM[i] + ' ' + fmtDate(d) + ': ' + plural(l.length, 'OS', 'OS'));
       b.setAttribute('aria-pressed', d === osDiaSel ? 'true' : 'false');
-      b.addEventListener('click', () => { osDiaSel = d; renderAgendaSemana(osVisiveis()); });
+      b.addEventListener('click', () => { osDiaSel = d; renderAgendaSemana(osVisiveis()); marcarAbertoNaLista(); });
       box.appendChild(b);
     }
     let lista = box.parentElement.querySelector('.os-agenda-lista');
