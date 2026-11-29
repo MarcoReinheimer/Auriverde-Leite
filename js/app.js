@@ -2915,6 +2915,7 @@
   function precoVendaDoItem(item, margem) {
     if (!item || item.semPreco) return 0;
     const custo = Number(item.custo != null ? item.custo : item.custoUnit) || 0;
+    if (item.precoManual && !custo && Number(item.precoVenda) > 0) return r2(item.precoVenda);   // catálogo: só tem o preço de venda
     if (item.precoFinal) return r2(custo);
     const m = margem == null || margem === '' ? Number(config.margemPadrao) : Number(margem);
     return r2(precoPelaFormula(custo, item.origem, m));
@@ -9893,7 +9894,7 @@
       else {
         pr.textContent = fmt(precoVendaDoItem(x));
         const s = document.createElement('small');
-        s.textContent = x.precoFinal ? 'tabela de venda' : veCustos() ? 'custo ' + fmt(x.custo) : '';
+        s.textContent = x.precoFinal ? 'tabela de venda' : x.precoManual ? 'preço de venda' : veCustos() ? 'custo ' + fmt(x.custo) : '';
         pr.appendChild(s);
       }
       b.addEventListener('click', () => abrirPecaDoCatalogo(x));
@@ -9951,6 +9952,7 @@
     $('pc-descricao').value = p ? (p.descricao || '') : '';
     $('pc-unidade').value = p ? (p.unidade || '') : 'un';
     $('pc-preco').value = p && Number(p.preco) ? numTxt(r2(p.preco)) : '';
+    $('pc-venda').value = p && Number(p.precoVenda) ? numTxt(r2(p.precoVenda)) : '';
     const fk = p ? fornDaPeca(p) : null;
     pintarPcCategoria(p && CATEGORIAS[p.categoria] ? p.categoria : '');
     pintarPcTipo(p && p.tipo ? p.tipo : '');
@@ -10049,7 +10051,7 @@
       const outra = pecasCatalogo.find(p => p.id !== pecaEditandoId && (p.codigo || '').trim().toLowerCase() === codigo.toLowerCase());
       if (outra && !(await confirmar('O código ' + codigo + ' já é de "' + (outra.descricao || '') + '". Salvar assim mesmo?', 'Salvar assim mesmo'))) return;
     }
-    const dados = { codigo, descricao, unidade: $('pc-unidade').value.trim() || 'un', preco: r2(parseMoney($('pc-preco').value)),
+    const dados = { codigo, descricao, unidade: $('pc-unidade').value.trim() || 'un', preco: r2(parseMoney($('pc-preco').value)), precoVenda: r2(parseMoney($('pc-venda').value)) || null,
       categoria: $('pc-categoria').value || null, tipo: $('pc-tipo').value || null, marca: $('pc-marca').value.trim() || null, origemICMS: pcOrigem };
     if (pecaEditandoId) {
       gravar('update', 'pecas/' + pecaEditandoId, { ...dados, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
@@ -10499,27 +10501,94 @@
     $('visita-itens-field').hidden = !ordenha;
     $('visita-kpa-field').hidden = !ordenha;
     $('visita-resp-field').hidden = !ordenha;
-    $('visita-proxima-box').hidden = !ordenha || osStatus !== 'concluida';
+    $('visita-proxima-box').hidden = !ordenha || !(osStatus === 'andamento' || osStatus === 'concluida');
     $('visita-temp-field').hidden = novaVisitaCategoria !== 'resfriador';
     extrasPintar();
   }
   $('visita-cat-toggle').querySelectorAll('button').forEach(btn => {
-    btn.addEventListener('click', () => { novaVisitaCategoria = btn.dataset.cat; renderVisitaCatToggle(); });
+    btn.addEventListener('click', () => { novaVisitaCategoria = btn.dataset.cat; renderVisitaCatToggle(); pintarFrasesOS(); });
   });
   function pintarFormOS() {
     document.querySelectorAll('#os-status-toggle .os-chip').forEach(c => { const on = c.dataset.st === osStatus; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     document.querySelectorAll('#os-tipo-toggle .os-chip').forEach(c => { const on = c.dataset.tipo === osTipo; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     document.querySelectorAll('#os-urgencia button').forEach(b => b.classList.toggle('active', b.dataset.u === osUrgencia));
     const exec = osStatus === 'andamento' || osStatus === 'concluida';
+    // OS em andamento: agendamento e datas vão para "Mais detalhes"; os componentes, para depois do serviço
+    (exec ? $('os-slot-agenda') : $('os-sec-exec').parentNode).insertBefore($('os-sec-agenda'), exec ? null : $('os-sec-exec'));
+    (exec ? $('os-slot-prev') : $('os-sec-exec').parentNode).insertBefore($('os-sec-prev'), exec ? null : $('os-sec-exec'));
     $('os-sec-agenda').hidden = !(osStatus === 'agendada' || exec);
     $('os-sec-exec').hidden = !exec;
     $('os-sec-cancel').hidden = osStatus !== 'cancelada';
     $('os-sec-chamado').querySelector('.os-sec-tit').textContent = osBase && (osBase.motivo || osBase.status === 'aberta') ? 'Chamado' : 'Motivo';
-    $('visita-save').textContent = osStatus === 'concluida' && (!osBase || statusOS(osBase) !== 'concluida') ? '✓ Concluir OS' : 'Salvar';
+    // "Concluída" não se marca mais: é o botão Concluir do rodapé (o chip só aparece numa OS que já foi concluída)
+    const jaFoi = !!osBase && statusOS(osBase) === 'concluida';
+    document.querySelector('#os-status-toggle [data-st="concluida"]').hidden = !jaFoi && osStatus !== 'concluida';
+    const podeConcluir = !jaFoi && (osStatus === 'andamento' || (!!osBase && ['aberta', 'agendada'].includes(osStatus)));
+    $('visita-concluir').hidden = !podeConcluir;
+    $('visita-save').className = podeConcluir ? 'btn-secondary' : 'btn-primary';
+    pintarFrasesOS();
     renderVisitaCatToggle();
     renderProximaPreview();
   }
   document.querySelectorAll('#os-urgencia button').forEach(b => b.addEventListener('click', () => { osUrgencia = b.dataset.u; pintarFormOS(); }));
+  // frases prontas de Defeito e Serviço: as que o técnico mais escreve nessa categoria e, para completar 6, a lista fixa
+  const FRASES_OS = {
+    ordenha: { defeito: ['Teteiras rasgadas', 'Vácuo oscilando', 'Pulsador fora do ritmo', 'Teteiras caindo', 'Mangueira furada', 'Correia gasta'],
+      servico: ['Troquei teteiras', 'Limpei o regulador', 'Regulei o vácuo', 'Fiz reparo dos pulsadores', 'Troquei mangueiras', 'Troquei o óleo da bomba'] },
+    resfriador: { defeito: ['Não gela', 'Demora para gelar', 'Vazamento de gás', 'Condensador sujo', 'Agitador parado', 'Termostato com defeito'],
+      servico: ['Limpei o condensador', 'Completei o gás', 'Troquei o termostato', 'Regulei a temperatura', 'Troquei o capacitor', 'Consertei o agitador'] },
+    conforto: { defeito: ['Ventilador parado', 'Bico entupido', 'Motor queimado', 'Correia gasta', 'Vazamento na tubulação', 'Painel não liga'],
+      servico: ['Limpei os ventiladores', 'Desentupi os bicos', 'Troquei o motor', 'Troquei a correia', 'Regulei o painel', 'Consertei o vazamento'] },
+    aves: { defeito: ['Bebedouro vazando', 'Exaustor parado', 'Comedouro travado', 'Nebulização entupida', 'Painel com defeito', 'Aquecedor não liga'],
+      servico: ['Troquei os nipples', 'Troquei a correia do exaustor', 'Destravei o comedouro', 'Desentupi os bicos', 'Regulei o painel', 'Consertei o aquecedor'] },
+    suinos: { defeito: ['Bebedouro vazando', 'Exaustor parado', 'Comedouro travado', 'Cortina não sobe', 'Rosca parada', 'Escamoteador não aquece'],
+      servico: ['Troquei o bebedouro', 'Consertei o exaustor', 'Destravei o comedouro', 'Consertei a cortina', 'Consertei a rosca', 'Troquei a resistência'] }
+  };
+  const FRASES_MAX = 6;
+  const frasesDoTexto = t => String(t || '').split(/[;\n]+|\.(?=\s|$)/).map(x => x.trim()).filter(Boolean);
+  function frasesMaisUsadas(categoria, campo) {
+    const cont = new Map();
+    ordensIndice.forEach(o => {
+      if (o.arquivado || (o.categoria || 'ordenha') !== categoria) return;
+      if (viewerId && o.tecnicoId !== viewerId && !(!o.tecnicoId && o.criadoPor === viewerId)) return;
+      const daOS = new Set();
+      frasesDoTexto(o[campo]).forEach(f => {
+        const k = normalizarBusca(f);
+        if (f.length < 4 || f.length > 45 || daOS.has(k)) return;
+        daOS.add(k);
+        const c = cont.get(k) || { f, n: 0 };
+        c.n++; cont.set(k, c);
+      });
+    });
+    return [...cont.values()].filter(c => c.n >= 2).sort((a, b) => b.n - a.n).slice(0, FRASES_MAX).map(c => c.f.charAt(0).toUpperCase() + c.f.slice(1));
+  }
+  function pintarFrasesOS() {
+    [['os-frases-defeito', 'os-defeito', 'defeito', 'defeito'], ['os-frases-servico', 'visita-desc', 'servico', 'descricao']].forEach(([box, campo, tipo, chave]) => {
+      const el = $(box), inp = $(campo);
+      const frases = frasesMaisUsadas(novaVisitaCategoria, chave), tem = new Set(frases.map(normalizarBusca));
+      ((FRASES_OS[novaVisitaCategoria] || {})[tipo] || []).forEach(f => { if (frases.length < FRASES_MAX && !tem.has(normalizarBusca(f))) frases.push(f); });
+      el.innerHTML = '';
+      frases.forEach(f => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'os-frase'; b.textContent = f; b.dataset.f = normalizarBusca(f);
+        // um toque põe a frase no campo; outro tira
+        b.addEventListener('click', () => {
+          const l = frasesDoTexto(inp.value), i = l.findIndex(x => normalizarBusca(x) === b.dataset.f);
+          if (i >= 0) { l.splice(i, 1); inp.value = l.join('. '); }
+          else { const t = inp.value.trim().replace(/[.;]+$/, ''); inp.value = t ? t + '. ' + f : f; }
+          marcarFrases(el, inp);
+        });
+        el.appendChild(b);
+      });
+      marcarFrases(el, inp);
+    });
+  }
+  function marcarFrases(el, inp) {
+    const tem = new Set(frasesDoTexto(inp.value).map(normalizarBusca));
+    el.querySelectorAll('.os-frase').forEach(b => { const on = tem.has(b.dataset.f); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+  }
+  $('os-defeito').addEventListener('input', () => marcarFrases($('os-frases-defeito'), $('os-defeito')));
+  $('visita-desc').addEventListener('input', () => marcarFrases($('os-frases-servico'), $('visita-desc')));
   function preencherTecnicos(sel, atual) {
     sel.innerHTML = '';
     const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Escolha o técnico'; sel.appendChild(o0);
@@ -11682,6 +11751,7 @@
     fotoCtx = FOTO_CTX_VISITA;
     iniciarFotosForm(existing);
     extrasPreparar(existing, opts);
+    $('os-mais').open = false;
     pintarFormOS();
     $('modal-visita').hidden = false;
     $('modal-visita').querySelector('.modal-sheet').scrollTop = 0;
@@ -11701,7 +11771,47 @@
     if ((osStatus === 'andamento' || osStatus === 'concluida')) setTimeout(() => { if (!osAssinaturaAtual && !osAssinDesenhou) window.limparAssinatura(); }, 30);
   });
 
-  $('visita-save').addEventListener('click', async () => {
+  // "Concluir" do rodapé: um toque, sem perguntar de novo. Falta o serviço ou a assinatura? Avisa e não conclui.
+  let osSalvando = false;
+  async function concluirOSDoForm() {
+    if (osSalvando) return;
+    if (osStatus !== 'andamento') {
+      osStatus = 'andamento';
+      if (!$('os-tecnico').value && viewerId && tecnicosManut().some(u => u.id === viewerId)) $('os-tecnico').value = viewerId;
+      pintarFormOS();
+      if (!osAssinaturaAtual && !osAssinDesenhou) window.limparAssinatura();
+    }
+    const falta = [];
+    const extras = extrasLer({ exec: true, categoria: novaVisitaCategoria, st: 'concluida', base: osBase });
+    const temServico = $('visita-desc').value.trim() || (novaVisitaCategoria === 'ordenha' && revisaoTemAlgo(readRevisaoItens())) ||
+      (novaVisitaCategoria === 'resfriador' && $('visita-temp').value.trim() !== '') || extras.temAlgo;
+    if (!temServico) falta.push(['o serviço feito', $('visita-desc')]);
+    if (!osAssinaturaAtual && !osAssinDesenhou) falta.push(['a assinatura do produtor', $('os-assin-pad')]);
+    if (falta.length) {
+      await avisar('Para concluir, falta ' + falta.map(f => f[0]).join(' e ') + '.');
+      falta[0][1].scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (falta[0][1] === $('visita-desc')) $('visita-desc').focus({ preventScroll: true });
+      return;
+    }
+    const fimAntes = $('os-hora-fim').value;
+    if (!fimAntes && $('os-hora-ini').value && $('visita-data').value === todayISO()) { $('os-hora-fim').value = horaAgora(); pintarTempo(); }
+    osStatus = 'concluida';
+    if (await salvarOSDoForm()) return;
+    // não salvou (faltou algo): volta como estava
+    if ($('modal-visita').hidden) return;
+    osStatus = 'andamento';
+    $('os-hora-fim').value = fimAntes; pintarTempo();
+    pintarFormOS();
+  }
+  $('visita-concluir').addEventListener('click', concluirOSDoForm);
+  $('visita-save').addEventListener('click', () => { salvarOSDoForm(); });
+  // devolve true quando gravou
+  async function salvarOSDoForm() {
+    if (osSalvando) return false;
+    osSalvando = true;
+    try { return (await gravarOSDoForm()) === true; } finally { osSalvando = false; }
+  }
+  async function gravarOSDoForm() {
     const pid = currentProdutorId;
     if (!pid) return;
     if (fotosPreparando) { avisar('Espere as fotos terminarem de ser preparadas.'); return; }
@@ -11731,11 +11841,6 @@
     if (st === 'concluida' && !descricao && !defeito && !marcouItens && temperaturaLeite == null && !fotosForm.length && !pecas.length && !extrasOS.temAlgo) {
       avisar(categoria === 'ordenha' ? 'Marque o que foi feito, descreva o serviço ou lance as peças.' : categoria === 'resfriador' ? 'Informe a temperatura do leite ou descreva o serviço feito.' : 'Descreva o serviço feito.');
       return;
-    }
-    // "✓ Concluir OS": a OS ainda não está concluída no banco, então confirma antes
-    if (st === 'concluida' && (!osBase || statusOS(osBase) !== 'concluida')) {
-      if (!(await confirmar('Concluir esta OS agora?', 'Concluir OS'))) return;
-      if (currentProdutorId !== pid || $('modal-visita').hidden) return;
     }
     // Limp fora do padrão: avisa e oferece abrir a OS corretiva (salvar acontece nos dois casos)
     let limpAviso = null, abrirCorretiva = false;
@@ -11799,7 +11904,8 @@
     osParaDestacar = vid;
     if (limpAviso && abrirCorretiva) setTimeout(() => abrirCorretivaLimp(pid, limpAviso.fora, payload.numero, dataServico), 120);
     else if (st === 'concluida' && antes !== 'concluida') setTimeout(() => perguntarRetorno(pid, vid, payload, () => oferecerWhatsOS(pid, vid)), 150);
-  });
+    return true;
+  }
 
   // ---------- ações rápidas na OS ----------
   function mudarOS(pid, v, mudancas, acao) {
@@ -11968,15 +12074,7 @@
       botao('▶ Iniciar', () => iniciarOS(v));
     }
     if (pode && (st === 'andamento' || st === 'agendada' || st === 'aberta')) botao('Levei', () => abrirLevei({ produtorId: currentProdutorId, os: v }));
-    if (pode && (st === 'andamento' || st === 'agendada' || st === 'aberta')) botao('✓ Concluir', () => {
-      openVisitaModal(v);
-      osStatus = 'concluida';
-      if (!$('os-hora-fim').value && $('os-hora-ini').value) $('os-hora-fim').value = horaAgora();
-      if (!$('os-tecnico').value && viewerId && tecnicosManut().some(u => u.id === viewerId)) $('os-tecnico').value = viewerId;
-      pintarTempo();
-      pintarFormOS();
-      setTimeout(() => { if (!osAssinaturaAtual) window.limparAssinatura(); }, 60);
-    }, true);
+    if (pode && (st === 'andamento' || st === 'agendada' || st === 'aberta')) botao('✓ Concluir', () => concluirOSNoForm(v), true);
     if (podeVer('exportar') && st !== 'cancelada') botao('📄 PDF / WhatsApp', e => gerarPdfOS(v, currentProdutorId, e.currentTarget));
     if (podeVer('exportar') && st !== 'cancelada' && v.teste && testeTemAlgo(v.teste)) botao('🧪 Relatório do teste (ISO)', e => gerarPdfTesteISO(v, currentProdutorId, e.currentTarget));
     if (agendaDisponivel && ultimaRev && v.id === ultimaRev.id) {
@@ -13318,14 +13416,12 @@
     }
     avisoRapido(numOS(o.numero) + ' iniciada às ' + m.horaInicio + '.');
   }
-  // o mesmo "✓ Concluir" da ficha: abre a OS já em "Concluída" para preencher o que foi feito
+  // o "✓ Concluir" da ficha e do Início: abre a OS em execução para preencher; quem conclui é o botão do rodapé
   function concluirOSNoForm(v) {
     openVisitaModal(v);
     if ($('modal-visita').hidden) return;
-    osStatus = 'concluida';
-    if (!$('os-hora-fim').value && $('os-hora-ini').value) $('os-hora-fim').value = horaAgora();
+    osStatus = 'andamento';
     if (!$('os-tecnico').value && viewerId && tecnicosManut().some(u => u.id === viewerId)) $('os-tecnico').value = viewerId;
-    pintarTempo();
     pintarFormOS();
     setTimeout(() => { if (!osAssinaturaAtual) window.limparAssinatura(); }, 60);
   }
@@ -15894,6 +15990,7 @@
     avisoRapido('Palavras salvas. O catálogo já usa os tipos novos.');
   });
 
+  var precosDemo = new Map();   // na demonstração, o preço guardado vale só até fechar o app
   var catCache = null, catVer = 0, catCacheVer = -1, catCarregando = null;
   function carregarCatalogo() {
     if (catCache && catCacheVer === catVer && !catCache.falhou.length) return Promise.resolve(catCache);
@@ -15914,7 +16011,10 @@
         if (vistos.has(ch)) return;
         vistos.add(ch);
         const f = fornInfo(k);
-        const preco = Number(x.preco) || 0;
+        const guardado = precosDemo.get(peca ? peca.id : idTab(k, x, vezes)) || {};
+        const preco = Number(guardado.preco) || Number(x.preco) || 0;
+        // peça sem custo com o preço de venda guardado (pecas/<id>.precoVenda)
+        const soVenda = preco > 0 ? 0 : r2(Number(guardado.precoVenda) || Number(peca && peca.precoVenda) || 0);
         const origemTxt = (x.origem || '').trim();
         const it = {
           id: peca ? peca.id : idTab(k, x, vezes), pecaId: peca ? peca.id : null,
@@ -15923,7 +16023,7 @@
           grupo: f ? k : 'outros',
           categoria: peca && CATEGORIAS[peca.categoria] ? peca.categoria : categoriaPorRegra(f ? k : '', x.descricao),
           origem: peca && (peca.origemICMS === 'fora' || peca.origemICMS === 'dentro') ? peca.origemICMS : f ? f.origem : 'dentro',
-          custo: r2(preco), precoFinal: !!(f && f.precoFinal), semPreco: !(preco > 0),
+          custo: r2(preco), precoFinal: !!(f && f.precoFinal), semPreco: !(preco > 0) && !(soVenda > 0), ...(soVenda > 0 ? { precoManual: true, precoVenda: soVenda } : {}),
           dataTabela: peca ? (peca.tabela || '') : ((tab && tab.data) || ''), vigencia: x.vigencia || ''
         };
         it.busca = normalizarBusca(it.descricao + ' ' + it.codigo + ' ' + it.marca);
@@ -16061,7 +16161,7 @@
     else {
       pr.textContent = fmt(precoVendaDoItem(x));
       const s = document.createElement('small');
-      s.textContent = x.precoFinal ? 'tabela de venda' : veCustos() ? 'custo ' + fmt(x.custo) : 'preço de venda';
+      s.textContent = x.precoFinal ? 'tabela de venda' : veCustos() && !x.precoManual ? 'custo ' + fmt(x.custo) : 'preço de venda';
       pr.appendChild(s);
     }
     b.addEventListener('click', () => escolherDoCatalogo(x));
@@ -16164,7 +16264,7 @@
     $('cp-sub').textContent = nomeItemCatalogo(x) + (x.marca ? ' · ' + x.marca : '');
     $('cp-tipo').hidden = soCusto || soVenda;
     $('cp-valor').value = '';
-    $('cp-salvar').checked = false;
+    $('cp-salvar').checked = ehAdmin();   // já marcado para o Administrador
     pintarCp();
     $('modal-cat-preco').hidden = false;
     setTimeout(() => $('cp-valor').focus(), 60);
@@ -16177,8 +16277,8 @@
     $('cp-dica').textContent = cpTipo === 'custo'
       ? (v > 0 ? 'Preço de venda pela fórmula: ' + fmt(precoVendaDoItem({ ...cpItem, custo: v, semPreco: false })) + ' (margem ' + numTxt(config.margemPadrao) + '%).' : 'O preço de venda sai pela fórmula da margem.')
       : 'Este valor entra direto como preço de venda.';
-    // só o Administrador grava o custo no catálogo (no modo demonstração, não)
-    $('cp-salvar-campo').hidden = !(ehAdmin() && !DEMO_ATIVO && cpTipo === 'custo');
+    // o custo, só o Administrador guarda; o preço de venda, quem digitou (para os outros vem desmarcado)
+    $('cp-salvar-campo').hidden = !(ehAdmin() || cpTipo === 'venda');
   }
   function fecharCp(r) {
     $('modal-cat-preco').hidden = true;
@@ -16191,18 +16291,21 @@
   $('cp-ok').addEventListener('click', () => {
     const v = r2(parseMoney($('cp-valor').value));
     if (!(v > 0)) { avisar(cpTipo === 'custo' ? 'Digite o custo da peça.' : 'Digite o preço de venda.'); return; }
+    if ($('cp-salvar').checked && !$('cp-salvar-campo').hidden) salvarPrecoNoCatalogo(cpItem, v, cpTipo);
     if (cpTipo === 'custo') {
-      if ($('cp-salvar').checked && !$('cp-salvar-campo').hidden) salvarPrecoNoCatalogo(cpItem, v);
       fecharCp({ custo: v });
     } else fecharCp({ precoManual: true, precoVenda: v });
   });
-  function salvarPrecoNoCatalogo(x, custo) {
+  // tipo 'custo' grava o preço da tabela; tipo 'venda' grava só o preço de venda (o custo continua sem)
+  function salvarPrecoNoCatalogo(x, valor, tipo) {
+    const campo = tipo === 'venda' ? { precoVenda: valor } : { preco: valor };
+    if (DEMO_ATIVO) { precosDemo.set(x.id, campo); catVer++; avisoRapido('Preço guardado (só na demonstração).'); return; }
     const agora = Date.now();
-    if (x.pecaId) gravar('update', 'pecas/' + x.pecaId, { preco: custo, atualizadoPor: viewerId || null, atualizadoEm: agora });
-    else gravar('set', 'pecas/' + novoId(), { codigo: x.codigo, descricao: x.descricao, unidade: x.unidade || 'un', preco: custo, origem: x.fornecedor || '', tabela: x.dataTabela || null,
+    if (x.pecaId) gravar('update', 'pecas/' + x.pecaId, { ...campo, atualizadoPor: viewerId || null, atualizadoEm: agora });
+    else gravar('set', 'pecas/' + novoId(), { codigo: x.codigo, descricao: x.descricao, unidade: x.unidade || 'un', preco: 0, ...campo, origem: x.fornecedor || '', tabela: x.dataTabela || null,
       criadoPor: viewerId || null, criadoEm: agora });
-    registrarAtividade('editou', 'peca', x.pecaId || '', x.descricao, 'preço ' + fmt(custo));
-    avisoRapido('Custo salvo no catálogo.');
+    registrarAtividade('editou', 'peca', x.pecaId || '', x.descricao, (tipo === 'venda' ? 'preço de venda ' : 'preço ') + fmt(valor));
+    avisoRapido('Preço guardado no catálogo.');
   }
 
   // Calculadora de lucro: o item escolhido preenche produto, custo, marca e origem
@@ -16229,6 +16332,7 @@
       return;
     }
     custoEl.value = c.custo > 0 ? fmtMoedaCampo(c.custo) : '';
+    if (c.precoManual && !(c.custo > 0)) avisoRapido('Preço de venda: ' + fmt(precoVendaDoItem(c)) + '. O custo não está no catálogo.');
     const marca = marcaComNome(c.marca);
     if (marca) { selectedBrandId = marca.id; renderBrands(); setOrigem(c.origem); }
     else if (c.marca && nivel('calc') >= 2) addBrand(c.marca, c.origem);   // a mesma função do "+" das marcas

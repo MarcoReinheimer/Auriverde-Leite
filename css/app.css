@@ -3856,3 +3856,15 @@
   :root[data-theme="dark"] :is(.ativ-op.on, .ativ-op.on .ic, .ap-opcao.ap-ativ.on .ap-opcao-ico) { color: #0E1411; }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.ativ-op.on, .ativ-op.on .ic, .ap-opcao.ap-ativ.on .ap-opcao-ico) { color: #0E1411; } }
   :is(#home-manut, #home-manut-resto) .hm-card.hm-tudo-certo:not(.hm-dobra) { padding: 14px !important; }
+  /* OS: frases prontas e "Mais detalhes" */
+  .os-frases { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .os-frases:empty { display: none; }
+  .os-frase { min-height: 36px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  .os-frase.on { border-color: var(--accent); background: var(--accent-suave); color: var(--accent-txt); }
+  .os-form .os-mais:not([open]) { padding-bottom: 12px; }
+  .os-mais > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; min-height: 28px; cursor: pointer; }
+  .os-mais[open] > summary { margin-bottom: 12px; }
+  .os-mais-tit { font-size: 15px; font-weight: 600; color: var(--ink); }
+  .os-mais-sub { flex: 1; font-size: 13px; color: var(--ink-soft); }
+  .os-mais .os-sec { margin: 0; padding: 0; border: none; border-radius: 0; background: none; }
+  .os-form .modal-actions .btn-primary[hidden] { display: none; }

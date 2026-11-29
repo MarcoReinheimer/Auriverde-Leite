@@ -2982,29 +2982,21 @@
 
     <div id="os-sec-exec">
       <div class="os-sec">
-        <div class="os-sec-tit">Execução</div>
-        <div class="field">
-          <label for="visita-data">Data do serviço</label>
-          <input type="date" id="visita-data">
-        </div>
-        <div class="rate-row os-horas">
-          <div class="field"><label for="os-hora-ini">Início</label><input type="time" id="os-hora-ini"></div>
-          <div class="field"><label for="os-hora-fim">Fim</label><input type="time" id="os-hora-fim"></div>
-          <div class="field"><label for="os-km">Km rodados</label><input type="text" inputmode="decimal" id="os-km" class="mono-input" placeholder="0"></div>
-        </div>
-        <div class="campo-dica os-tempo" id="os-tempo"></div>
-        <div class="field">
-          <label>Equipamentos atendidos</label>
-          <div class="check-chips" id="os-equip-chips"></div>
-          <div class="campo-dica" id="os-equip-dica"></div>
-        </div>
+        <div class="os-sec-tit">Defeito e serviço</div>
         <div class="field">
           <label for="os-defeito">Defeito encontrado</label>
           <textarea id="os-defeito" placeholder="O que estava errado"></textarea>
+          <div class="os-frases" id="os-frases-defeito" role="group" aria-label="Frases prontas do defeito"></div>
         </div>
         <div class="field">
           <label for="visita-desc" id="visita-desc-label">Serviço feito</label>
           <textarea id="visita-desc" placeholder="Descreva o serviço..."></textarea>
+          <div class="os-frases" id="os-frases-servico" role="group" aria-label="Frases prontas do serviço"></div>
+        </div>
+        <div class="field">
+          <label>Equipamentos atendidos</label>
+          <div class="check-chips" id="os-equip-chips"></div>
+          <div class="campo-dica" id="os-equip-dica"></div>
         </div>
         <div class="field" id="visita-itens-field">
           <label>Checklist: o que foi feito na ordenhadeira</label>
@@ -3158,18 +3150,9 @@
           </div>
         </div>
       </div>
+      <div id="os-slot-prev"></div>
       <div class="os-sec">
-        <div class="os-sec-tit">Fotos e peças</div>
-        <div class="field" id="visita-fotos-field">
-          <label>Fotos <span class="opcional">(até 4)</span></label>
-          <div class="fotos-grade" id="visita-fotos"></div>
-          <div class="fotos-botoes">
-            <label class="foto-add">📷 Câmera<input type="file" accept="image/*" capture="environment" id="foto-camera"></label>
-            <label class="foto-add">🖼️ Galeria<input type="file" accept="image/*" multiple id="foto-galeria"></label>
-          </div>
-          <div class="campo-dica" id="visita-fotos-dica"></div>
-        </div>
-
+        <div class="os-sec-tit">Peças</div>
         <div class="field">
           <label>Peças usadas</label>
           <div id="os-pecas-lista"></div>
@@ -3182,6 +3165,18 @@
           </div>
         </div>
         <div class="os-totais" id="os-totais"></div>
+      </div>
+      <div class="os-sec">
+        <div class="os-sec-tit">Fotos</div>
+        <div class="field" id="visita-fotos-field">
+          <label>Fotos <span class="opcional">(até 4)</span></label>
+          <div class="fotos-grade" id="visita-fotos"></div>
+          <div class="fotos-botoes">
+            <label class="foto-add">📷 Câmera<input type="file" accept="image/*" capture="environment" id="foto-camera"></label>
+            <label class="foto-add">🖼️ Galeria<input type="file" accept="image/*" multiple id="foto-galeria"></label>
+          </div>
+          <div class="campo-dica" id="visita-fotos-dica"></div>
+        </div>
       </div>
       <div class="os-sec">
         <div class="os-sec-tit">Assinatura</div>
@@ -3203,6 +3198,21 @@
           <input type="text" id="os-assin-nome" placeholder="Nome de quem assinou" style="margin-top:8px">
         </div>
       </div>
+      <!-- o que quase nunca muda na hora: fica fechado -->
+      <details class="os-sec os-mais" id="os-mais">
+        <summary><span class="os-mais-tit">Mais detalhes</span><span class="os-mais-sub">data, horas, km, técnico e o que levar</span></summary>
+        <div class="field">
+          <label for="visita-data">Data do serviço</label>
+          <input type="date" id="visita-data">
+        </div>
+        <div class="rate-row os-horas">
+          <div class="field"><label for="os-hora-ini">Início</label><input type="time" id="os-hora-ini"></div>
+          <div class="field"><label for="os-hora-fim">Fim</label><input type="time" id="os-hora-fim"></div>
+          <div class="field"><label for="os-km">Km rodados</label><input type="text" inputmode="decimal" id="os-km" class="mono-input" placeholder="0"></div>
+        </div>
+        <div class="campo-dica os-tempo" id="os-tempo"></div>
+        <div id="os-slot-agenda"></div>
+      </details>
     </div>
 
     <div class="os-sec" id="os-sec-cancel" hidden>
@@ -3216,6 +3226,7 @@
     <div class="modal-actions">
       <button type="button" class="btn-secondary" id="visita-cancel">Fechar</button>
       <button type="button" class="btn-primary" id="visita-save">Salvar</button>
+      <button type="button" class="btn-primary" id="visita-concluir" hidden>✓ Concluir</button>
     </div>
   </div>
 </div>
@@ -3277,7 +3288,7 @@
       <div class="money-input"><span>R$</span><input type="text" inputmode="decimal" id="cp-valor" class="mono-input" placeholder="0,00" autocomplete="off"></div>
       <div class="campo-dica" id="cp-dica"></div>
     </div>
-    <label class="cp-salvar" id="cp-salvar-campo" hidden><input type="checkbox" id="cp-salvar"> Salvar este custo no catálogo</label>
+    <label class="cp-salvar" id="cp-salvar-campo" hidden><input type="checkbox" id="cp-salvar"> Guardar este preço no catálogo</label>
     <div class="modal-actions">
       <button type="button" class="btn-secondary" id="cp-cancelar">Cancelar</button>
       <button type="button" class="btn-primary" id="cp-ok">Lançar</button>
@@ -3685,6 +3696,10 @@
     <div class="field">
       <label for="pc-preco">Custo: preço da tabela do fornecedor (R$)</label>
       <div class="money-input"><span>R$</span><input type="text" inputmode="decimal" id="pc-preco" class="mono-input" placeholder="0,00"></div>
+    </div>
+    <div class="field">
+      <label for="pc-venda">Preço de venda (só vale enquanto não tem custo)</label>
+      <div class="money-input"><span>R$</span><input type="text" inputmode="decimal" id="pc-venda" class="mono-input" placeholder="0,00"></div>
     </div>
     <div class="modal-actions">
       <button type="button" class="btn-secondary" id="pc-cancelar">Cancelar</button>
