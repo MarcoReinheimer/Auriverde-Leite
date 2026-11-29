@@ -1,0 +1,375 @@
+{
+  "tipo": "ordenha360-aurora",
+  "versao": 1,
+  "geradoEm": "2026-11-29",
+  "relatorios": [
+    {
+      "codigoAurora": "90001",
+      "produtor": "Produtor Exemplo Um",
+      "municipio": "Cidade Exemplo A",
+      "filiada": "Auriverde",
+      "dataAvaliacao": "2026-11-18",
+      "tecnicoAurora": "Técnica Aurora Exemplo",
+      "objetivo": "Aferição do equipamento de ordenha",
+      "prazo": null,
+      "propriedade": {
+        "vacasLactacao": 4,
+        "vacasTotal": 4,
+        "ordenhasDia": 2,
+        "litrosMes": 1089,
+        "litrosVacaDia": 9,
+        "tempoOrdenha": "15 min",
+        "cpp": 34,
+        "ccs": 528,
+        "gordura": 4.59,
+        "proteina": 3.88,
+        "controleLeiteiro": false
+      },
+      "ordenha": {
+        "tipo": "Balde ao pé",
+        "conjuntos": 2,
+        "extracao": "manual",
+        "reguladorLocal": "correto",
+        "medidorLeite": false,
+        "vacuoUnidadeFinal": 43.5,
+        "vacuoMinimo": 40.8,
+        "quedaVacuo": 2.7,
+        "vazamentos": true,
+        "vazamentosObs": "Copo rachado, válvula tip top",
+        "capBomba": 200,
+        "medicaoBomba": null,
+        "medicaoBombaObs": "Não medida (por causa da instalação)",
+        "capRegulador": 300,
+        "umidadeVacuo": false,
+        "tempLeiteTermostato": 0.3,
+        "tempLeiteTermometro": 0.3,
+        "pulsadores": [
+          {
+            "n": 1,
+            "vacuo": [
+              43.4,
+              43.5
+            ],
+            "faseA": [
+              253,
+              250
+            ],
+            "faseB": [
+              402,
+              374
+            ],
+            "faseC": [
+              108,
+              112
+            ],
+            "faseD": [
+              316,
+              343
+            ],
+            "pulsos": [
+              55,
+              55
+            ],
+            "relacao": [
+              "61:39",
+              "58:42"
+            ],
+            "limp": 4.7
+          },
+          {
+            "n": 2,
+            "vacuo": [
+              34.5,
+              34.7
+            ],
+            "faseA": [
+              142,
+              140
+            ],
+            "faseB": [
+              643,
+              650
+            ],
+            "faseC": [
+              129,
+              133
+            ],
+            "faseD": [
+              326,
+              318
+            ],
+            "pulsos": [
+              48,
+              48
+            ],
+            "relacao": [
+              "63:37",
+              "64:36"
+            ],
+            "limp": 0.6
+          }
+        ],
+        "ajustesFeitosPelaAurora": "Pulsador 1 regulado em 58 pulsos e pulsador 2 em 55 pulsos (vazamento no copo coletor)."
+      },
+      "itens": [
+        {
+          "texto": "Revisão do pulsador 1 (Limp 4,7%, perto de 5%)",
+          "quem": "tecnico",
+          "pecas": [
+            "Reparo do pulsador"
+          ]
+        },
+        {
+          "texto": "Trocar teteiras",
+          "quem": "tecnico",
+          "pecas": [
+            "Teteiras"
+          ]
+        },
+        {
+          "texto": "Trocar mangueiras de leite",
+          "quem": "tecnico",
+          "pecas": [
+            "Mangueira de leite"
+          ]
+        },
+        {
+          "texto": "Trocar mangueiras de vácuo",
+          "quem": "tecnico",
+          "pecas": [
+            "Mangueira de vácuo"
+          ]
+        },
+        {
+          "texto": "Trocar as borrachas das bases dos pulsadores",
+          "quem": "tecnico",
+          "pecas": [
+            "Borracha da base do pulsador"
+          ]
+        },
+        {
+          "texto": "Trocar o copo coletor rachado (vazamento)",
+          "quem": "tecnico",
+          "pecas": [
+            "Copo coletor"
+          ]
+        },
+        {
+          "texto": "Conferir a válvula tip top (vazamento)",
+          "quem": "tecnico",
+          "pecas": [
+            "Válvula tip top"
+          ]
+        },
+        {
+          "texto": "Medir a bomba de vácuo (não foi medida pela Aurora)",
+          "quem": "tecnico",
+          "pecas": []
+        }
+      ],
+      "doProdutor": [],
+      "alertas": [
+        "Pulsador 2 com vácuo de 34,5 kPa, 9 kPa abaixo do vácuo da linha (43,5), e 48 pulsos: conferir mangueira de pulso e borrachas desse conjunto.",
+        "CCS média 528 (acima de 500)."
+      ],
+      "textoOriginal": "Vácuo estava em 43,5 kPa com queda de 2,7 kPa na abertura de conjunto. Pulsador 1 foi regulado em 58 pulsos e 2 em 55 pulsos devido ao vazamento do copo coletor. Recomendo: revisão do pulsador 1 que está com Limp próximo a 5%; troca das teteiras, mangueiras de leite, de vácuo, troca das borrachas das bases dos pulsadores e troca do copo coletor que está com vazamento (rachado). Não foi medida a bomba de vácuo devido à instalação."
+    },
+    {
+      "codigoAurora": "90002",
+      "produtor": "Produtor Exemplo Dois",
+      "municipio": "Cidade Exemplo B",
+      "filiada": "Auriverde",
+      "dataAvaliacao": "2026-11-17",
+      "tecnicoAurora": "Técnica Aurora Exemplo",
+      "objetivo": "Aferição do equipamento de ordenha",
+      "prazo": "2026-12-17",
+      "propriedade": {
+        "vacasLactacao": 17,
+        "vacasTotal": 19,
+        "ordenhasDia": 2,
+        "litrosMes": 6960,
+        "litrosVacaDia": 12,
+        "tempoOrdenha": "1 h",
+        "cpp": 91,
+        "ccs": 555,
+        "gordura": 4.57,
+        "proteina": 3.48,
+        "controleLeiteiro": false
+      },
+      "ordenha": {
+        "tipo": "Balde ao pé (tarro)",
+        "conjuntos": 3,
+        "extracao": "manual",
+        "reguladorLocal": "correto",
+        "medidorLeite": false,
+        "vacuoUnidadeFinal": 47,
+        "vacuoMinimo": 42.9,
+        "quedaVacuo": 4.1,
+        "vazamentos": true,
+        "vazamentosObs": "Válvulas tip top",
+        "capBomba": 460,
+        "medicaoBomba": 366,
+        "medicaoBombaObs": "366 L a 50 kPa",
+        "capRegulador": 300,
+        "umidadeVacuo": false,
+        "tempLeiteTermostato": 2.9,
+        "tempLeiteTermometro": 3.0,
+        "pulsadores": [
+          {
+            "n": 1,
+            "vacuo": [
+              43.8,
+              43.8
+            ],
+            "faseA": [
+              159,
+              173
+            ],
+            "faseB": [
+              510,
+              478
+            ],
+            "faseC": [
+              101,
+              111
+            ],
+            "faseD": [
+              306,
+              310
+            ],
+            "pulsos": [
+              55,
+              55
+            ],
+            "relacao": [
+              "62:38",
+              "61:39"
+            ],
+            "limp": 2.7,
+            "obs": "Piorou o Limp; depois da regulagem ficou acima de 5%"
+          },
+          {
+            "n": 2,
+            "vacuo": [
+              44.8,
+              45.0
+            ],
+            "faseA": [
+              170,
+              183
+            ],
+            "faseB": [
+              401,
+              390
+            ],
+            "faseC": [
+              115,
+              117
+            ],
+            "faseD": [
+              312,
+              341
+            ],
+            "pulsos": [
+              60,
+              60
+            ],
+            "relacao": [
+              "57:43",
+              "56:44"
+            ],
+            "limp": 0.4
+          },
+          {
+            "n": 3,
+            "vacuo": [
+              45.2,
+              45.4
+            ],
+            "faseA": [
+              155,
+              144
+            ],
+            "faseB": [
+              499,
+              496
+            ],
+            "faseC": [
+              109,
+              114
+            ],
+            "faseD": [
+              334,
+              341
+            ],
+            "pulsos": [
+              54,
+              54
+            ],
+            "relacao": [
+              "60:40",
+              "58:42"
+            ],
+            "limp": 2.1
+          }
+        ],
+        "ajustesFeitosPelaAurora": "Vácuo regulado em 45 kPa e pulsadores em 60 pulsos."
+      },
+      "itens": [
+        {
+          "texto": "Trocar o regulador de vácuo por um maior (servo-assistido): o de 300 L não controla a bomba de 366 L",
+          "quem": "tecnico",
+          "pecas": [
+            "Regulador de vácuo servo-assistido"
+          ]
+        },
+        {
+          "texto": "Manutenção do pulsador 1 (Limp acima de 5% depois da regulagem)",
+          "quem": "tecnico",
+          "pecas": [
+            "Reparo do pulsador"
+          ]
+        },
+        {
+          "texto": "Trocar teteiras",
+          "quem": "tecnico",
+          "pecas": [
+            "Teteiras"
+          ]
+        },
+        {
+          "texto": "Trocar mangueiras de leite",
+          "quem": "tecnico",
+          "pecas": [
+            "Mangueira de leite"
+          ]
+        },
+        {
+          "texto": "Trocar mangueiras curtas de vácuo e a mangueira que liga na tubulação do vácuo",
+          "quem": "tecnico",
+          "pecas": [
+            "Mangueira de vácuo"
+          ]
+        },
+        {
+          "texto": "Conferir as válvulas tip top (vazamento)",
+          "quem": "tecnico",
+          "pecas": [
+            "Válvula tip top"
+          ]
+        }
+      ],
+      "doProdutor": [
+        "Limpar a sala do resfriador e a parte de fora do resfriador",
+        "Esfregar o local, tirar resíduos e mofo",
+        "Fazer piso na sala do resfriador"
+      ],
+      "alertas": [
+        "Queda de vácuo de 4,1 kPa e regulador menor que a bomba.",
+        "CCS média 555 (acima de 500)."
+      ],
+      "textoOriginal": "Tarro - 3 conjuntos. Bomba de vácuo produziu 366 L a 50 kPa. Regulador de vácuo de 300 L, necessita maior para controlar o vácuo da bomba, recomendo servo-assistido. Regulamos o vácuo em 45 kPa e os pulsadores em 60 pulsos. Pulsador 1 ficou com Limp acima de 5%, precisa manutenção. Recomendo: troca das teteiras, mangueiras de leite, mangueiras curtas de vácuo e mangueira que conecta na tubulação do vácuo (prazo 17/12/26). Limpeza da sala do resfriador, limpeza externa do resfriador, esfregar local, remover resíduos e mofo. Fazer piso na sala do resfriador (prazo 17/12/26)."
+    }
+  ],
+  "observacao": "Exemplo com nomes e códigos inventados, para a pasta tests. Os números são de relatórios reais."
+}

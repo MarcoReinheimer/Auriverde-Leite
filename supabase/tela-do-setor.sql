@@ -100,7 +100,7 @@ begin
         from jsonb_each(d.dados) e
         where e.key = any (array['numero', 'status', 'tipo', 'categoria', 'data', 'produtorId', 'tecnicoId', 'criadoEm', 'componentesTrocados', 'itensRevisados'])
           or ((coalesce(d.dados ->> 'status', 'concluida') in ('aberta', 'agendada', 'andamento') or coalesce(d.dados ->> 'data', '') >= v_ontem)
-            and e.key = any (array['produtorNome', 'agendadaPara', 'agendadaHora', 'agendadaPeriodo', 'motivo', 'defeito', 'urgencia', 'equipamentosNomes', 'componentesNomes']))
+            and e.key = any (array['produtorNome', 'agendadaPara', 'agendadaHora', 'agendadaPeriodo', 'motivo', 'defeito', 'urgencia', 'prazoAurora', 'equipamentosNomes', 'componentesNomes']))
       ) x
       where d.colecao = 'ordens'
         and coalesce(d.dados ->> 'arquivado', 'false') <> 'true'

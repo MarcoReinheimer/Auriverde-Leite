@@ -7,3 +7,7 @@ test-results/
 playwright-report/
 # backups do banco: nunca no repositório
 backup*.json*
+
+# relatórios da Aurora com produtores de verdade: nunca no GitHub (só o exemplo inventado)
+ordenha360-aurora-*.json
+!tests/ordenha360-aurora-exemplo.json

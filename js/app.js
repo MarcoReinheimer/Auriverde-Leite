@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.29.4';
+  const APP_VERSAO = '2026.11.29.5';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -209,10 +209,10 @@
   }
 
   // ================= router =================
-  const VIEWS = ['entrada', 'p-login', 'p-inicio', 'p-prop', 'p-qual', 'p-prat', 'p-cham', 'admin', 'home', 'setor', 'mais', 'encaminhamentos', 'ordens', 'preventivas', 'calctec', 'estoque', 'painel', 'calc', 'historico', 'produtores', 'produtor', 'leite', 'medias', 'pmls', 'rota', 'mapa', 'vendas', 'venda-form', 'venda', 'orcamento'];
+  const VIEWS = ['entrada', 'p-login', 'p-inicio', 'p-prop', 'p-qual', 'p-prat', 'p-cham', 'admin', 'home', 'setor', 'mais', 'encaminhamentos', 'ordens', 'preventivas', 'calctec', 'estoque', 'painel', 'calc', 'historico', 'produtores', 'produtor', 'leite', 'medias', 'pmls', 'rota', 'mapa', 'o360', 'vendas', 'venda-form', 'venda', 'orcamento'];
   // qual aba da barra de baixo fica acesa em cada tela
   const TAB_DA_VIEW = {
-    entrada: 'home', admin: 'mais', home: 'home', calc: 'venda', historico: 'venda', produtores: 'mais', produtor: 'mais', rota: 'mais', mapa: 'mais',
+    entrada: 'home', admin: 'mais', home: 'home', calc: 'venda', historico: 'venda', produtores: 'mais', produtor: 'mais', rota: 'mais', mapa: 'mais', o360: 'mais',
     leite: 'home', medias: 'home', pmls: 'home', vendas: 'venda', 'venda-form': 'venda', venda: 'venda', orcamento: 'venda',
     encaminhamentos: 'mais', mais: 'mais', ordens: 'ordens', preventivas: 'ordens', calctec: 'home', estoque: 'home', painel: 'mais'
   };
@@ -269,6 +269,7 @@
     if (!['ordens', 'painel', 'produtor'].includes(name)) soltarAntigas();
     if ((name === 'produtores' || lado === 'produtores') && produtoresSujos) renderProdutoresList();
     if (name === 'mapa') renderMapa(false);
+    if (name === 'o360') renderO360();
     if (name === 'ordens') renderOrdens();
     if (name === 'preventivas') renderPreventivas();
     if (name === 'home') renderHomeManut();
@@ -933,6 +934,7 @@
     try { aplicarTiposPeca(docs.find(d => d.id === 'tiposPeca')); } catch (e) {}
     try { aplicarEquipVenda(docs.find(d => d.id === 'equipVenda')); } catch (e) {}
     try { aplicarKits(docs.find(d => d.id === 'kitsPecas')); } catch (e) {}
+    try { aplicarAurora(docs.find(d => d.id === 'aurora')); } catch (e) {}
     try { aplicarRegioes(docs.find(d => d.id === 'regioes')); } catch (e) {}
     try { aplicarEtqCfg(docs.find(d => d.id === 'etiquetas')); } catch (e) {}
     try { const ea = docs.find(d => d.id === 'equipAntigos'); equipAntigosFeitos = (ea && ea.feitos) || {}; } catch (e) {}
@@ -1583,7 +1585,7 @@
   }
   // texto buscável: nome, propriedade, linha e cidade
   function textoBuscaProdutor(p) {
-    return normalizarBusca([p.nome, p.propriedade, p.linha, p.cidade, p.matricula, p.codFornecedor].filter(Boolean).join(' '));
+    return normalizarBusca([p.nome, p.propriedade, p.linha, p.cidade, p.matricula, p.codFornecedor, p.codigoAurora].filter(Boolean).join(' '));
   }
   // Lê coordenadas coladas ("-27.1, -52.6") ou dentro de um link do Google Maps (…@-27.1,-52.6… ou ?q=-27.1,-52.6)
   function lerLocalizacao(texto) {
@@ -2351,7 +2353,8 @@
     st.className = 'campo-dica';
   }
   var crAtivGet = null, pfAtivGet = null;
-  function abrirCadastroRapido(nomeInicial = '', callback = null) {
+  var crExtra = null;   // o que já vem preenchido de outro lugar (cidade e código da Aurora)
+  function abrirCadastroRapido(nomeInicial = '', callback = null, extra = null) {
     if (!podeLancar('produtores')) { avisar('Você não tem permissão para cadastrar produtores.'); return; }
     crCallback = callback;
     crLoc = null;
@@ -2366,7 +2369,9 @@
     $('cr-salvar-os').hidden = !comOS;
     $('cr-salvar').textContent = comOS ? 'Só salvar · completo depois' : 'Salvar';
     $('cr-salvar').className = comOS ? 'btn-secondary' : 'btn-primary';
+    crExtra = extra;
     crPintarCidades();
+    if (extra && extra.cidade) lugarCr.set(extra.cidade, '');
     crConferirDuplicados();
     $('modal-cadastro-rapido').hidden = false;
     setTimeout(() => { if (!$('modal-cadastro-rapido').hidden) $('cr-nome').focus(); }, 60);
@@ -2388,7 +2393,7 @@
       if (!ok) return;
       crConfirmouDup = true;
     }
-    const dados = { nome, telefone, ...lugarCr.get(), atividades: crAtivGet ? crAtivGet() : [atividadeAtual] };
+    const dados = { nome, telefone, ...lugarCr.get(), atividades: crAtivGet ? crAtivGet() : [atividadeAtual], ...(crExtra && crExtra.codigoAurora ? { codigoAurora: crExtra.codigoAurora } : {}) };
     if (crLoc) Object.assign(dados, { lat: crLoc.lat, lng: crLoc.lng, localizacao: crLoc.lat.toFixed(6) + ', ' + crLoc.lng.toFixed(6) });
     const cb = crCallback;
     const voltar = voltarDaTelaAtual();
@@ -2435,11 +2440,12 @@
   // leva o que já foi digitado para o formulário completo
   $('cr-completo').addEventListener('click', () => {
     const cb = crCallback, nome = $('cr-nome').value.trim(), tel = mascaraTelefone($('cr-whats').value, true);
-    const lugar = lugarCr.get(), loc = crLoc;
+    const lugar = lugarCr.get(), loc = crLoc, codAurora = (crExtra && crExtra.codigoAurora) || '';
     fecharCadastroRapido();
     abrirNovoProdutor(nome, cb);
     if (tel) $('produtor-telefone-input').value = tel;
     lugarPf.set(lugar.cidade, lugar.linha);
+    if (codAurora) $('produtor-aurora-input').value = codAurora;
     if (loc) { $('produtor-local-input').value = loc.lat.toFixed(6) + ', ' + loc.lng.toFixed(6); mostrarDicaLocal(); }
   });
   // a mesma máscara no telefone do cadastro completo
@@ -6158,7 +6164,7 @@
     const blocos = [
       ['Dados pessoais', 'pf-pessoais', [['Nome', p.nome], ['Propriedade', p.propriedade], ['CPF / CNPJ', p.cpfCnpj], ['Telefone / WhatsApp', p.telefone], ['E-mail', p.email]]],
       ['Endereço', 'pf-endereco', [['Linha / comunidade', p.linha], ['Cidade', p.cidade], ['Estado', p.estado], ['Altitude', temValor(p.altitude) ? numBR(p.altitude, 0) + ' m' : ''], ['Ponto de referência', p.referencia], ['Localização no mapa', textoLocalizacao(p)]]],
-      ['Cadastro na empresa', 'pf-auriverde', [['Nº de matrícula', p.matricula], ['Cód. fornecedor de leite', p.codFornecedor], ['Inscrição estadual', p.inscricaoEstadual],
+      ['Cadastro na empresa', 'pf-auriverde', [['Nº de matrícula', p.matricula], ['Cód. fornecedor de leite', p.codFornecedor], ['Código na Aurora', p.codigoAurora], ['Inscrição estadual', p.inscricaoEstadual],
         ['Data de associação', p.dataAssociacao ? fmtDate(p.dataAssociacao) : ''], ['Situação', situacaoDe(p) === 'inativo' ? 'Inativo' : 'Ativo'],
         ['Unidade / filial', p.unidade], ['Linha de coleta do leite', p.linhaColeta], ['Técnico responsável', p.tecnico]]],
       ['Propriedade', 'pf-propriedade', [['Área total', temValor(p.areaHa) ? numBR(p.areaHa, 2) + ' ha' : ''], ['Total de animais', temValor(p.totalAnimais) ? String(p.totalAnimais) : ''],
@@ -6263,6 +6269,7 @@
     $('produtor-email-input').value = p.email || '';
     $('produtor-matricula-input').value = p.matricula || '';
     $('produtor-fornecedor-input').value = p.codFornecedor || '';
+    $('produtor-aurora-input').value = p.codigoAurora || '';
     $('produtor-ie-input').value = p.inscricaoEstadual || '';
     $('produtor-associacao-input').value = p.dataAssociacao || '';
     formSituacao = situacaoDe(p);
@@ -6292,6 +6299,7 @@
       email: $('produtor-email-input').value.trim(),
       matricula: $('produtor-matricula-input').value.trim(),
       codFornecedor: $('produtor-fornecedor-input').value.trim(),
+      codigoAurora: $('produtor-aurora-input').value.trim(),
       inscricaoEstadual: $('produtor-ie-input').value.trim(),
       dataAssociacao: $('produtor-associacao-input').value || '',
       situacao: formSituacao,
@@ -6902,7 +6910,7 @@
   }
   // tela aberta que a pessoa não pode mais ver → volta para o Início
   const MODULO_DA_VIEW = { calc: 'calc', historico: 'calc', vendas: 'vendas', 'venda-form': 'vendas', venda: 'vendas', orcamento: 'vendas',
-    produtores: 'produtores', produtor: 'produtores', rota: 'produtores', mapa: 'produtores', leite: 'leite', medias: 'leite', pmls: 'pmls', ordens: 'visitas', preventivas: 'visitas', painel: 'painel' };
+    produtores: 'produtores', produtor: 'produtores', rota: 'produtores', mapa: 'produtores', o360: 'visitas', leite: 'leite', medias: 'leite', pmls: 'pmls', ordens: 'visitas', preventivas: 'visitas', painel: 'painel' };
   function conferirTelaAtual() {
     const v = document.body.dataset.view;
     if (v === 'admin' && (!ehAdmin() || modoCliente)) showView('home');
@@ -10092,7 +10100,7 @@
   var antigas = new Map();   // id → resumo (_res) ou a OS inteira, enquanto estiver montada
   const osNaJanela = o => osAtiva(o) || !o.data || o.data >= osCorte;
   const CAMPOS_RESUMO_OS = ['id', 'numero', 'produtorId', 'produtorNome', 'produtorLocal', 'status', 'tipo', 'categoria', 'atividade', 'data', 'agendadaPara', 'agendadaPeriodo', 'agendadaHora', 'concluidaEm', 'criadoEm', 'criadoPor',
-    'atualizadoEm', 'tecnicoId', 'arquivado', 'equipamentos', 'componentesTrocados', 'itensRevisados', 'teste', 'total', 'vendaId', 'vendaRemovida', 'encaminhamentoId', 'retornoDe', 'temAssinatura', 'fotosN'];
+    'atualizadoEm', 'tecnicoId', 'arquivado', 'equipamentos', 'componentesTrocados', 'itensRevisados', 'teste', 'total', 'vendaId', 'vendaRemovida', 'encaminhamentoId', 'retornoDe', 'temAssinatura', 'fotosN', 'ordenha360', 'prazoAurora'];
   function resumirOS(o) {
     const r = { _res: true };
     CAMPOS_RESUMO_OS.forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
@@ -10258,6 +10266,7 @@
     b.hidden = !n;
     if (!$('view-ordens').hidden) renderOrdens();
     if (!$('view-rota').hidden) renderRota();
+    renderO360();
   }
   function osVisiveis() {
     if (acesso.estado !== 'ativo' || !podeVer('visitas')) return [];
@@ -12910,6 +12919,8 @@
     ['chamado', 'os-sec-chamado', 'Motivo', null, () => $('os-motivo').value.trim() || 'sem motivo', () => true],
     ['defeito', 'os-defeito-field', 'Defeito encontrado', null, () => $('os-defeito').value.trim() || 'opcional', () => true],
     ['servico', 'os-servico-field', 'Serviço feito', null, () => $('visita-desc').value.trim(), () => !!$('visita-desc').value.trim()],
+    ['o360', 'os-sec-o360', 'Ordenha360', () => { if (!o3F) return ''; const n = o3F.tarefas.length; return o3F.tarefas.filter(t => t.sit).length + ' de ' + n; }, () => '', () => false],
+    ['o360med', 'os-sec-o360med', 'Antes e depois', null, () => o3F && Object.keys(o3F.depois).length ? 'com medição' : 'sem medição', () => true],
     ['frases', 'os-frases-bloco', 'Kit / frases', null, () => '', () => true],
     ['equip', 'os-equip-field', 'Equipamentos', () => osEquipSel.length ? String(osEquipSel.length) : '', () => '', () => true],
     ['checklist', 'visita-itens-field', 'Checklist', () => { const n = Object.values(readRevisaoItens()).filter(Boolean).length; return n ? String(n) : ''; }, () => '', () => osTipo !== 'preventiva' || revisaoTemAlgo(readRevisaoItens())],
@@ -13096,6 +13107,7 @@
     const ausente = $('os-ausente').checked && !osAssinaturaAtual;
     if (ausente && !fotosForm.length) falta.push(['a foto do local (produtor ausente)', $('os-ausente-box')]);
     if (!ausente && !osAssinaturaAtual && !osAssinDesenhou) falta.push(['a assinatura do produtor', $('os-assin-pad')]);
+    { const n = o3F ? o3F.tarefas.filter(t => !t.sit).length : 0; if (n) falta.push(['marcar ' + plural(n, 'tarefa da Aurora', 'tarefas da Aurora'), $('os-sec-o360')]); }
     if (falta.length) {
       await avisar('Para concluir, falta ' + falta.map(f => f[0]).join(' e ') + '.');
       falta.forEach(f => abrirDobraDe(f[1]));
@@ -13223,8 +13235,8 @@
     const enviar = osEnviar;
     const seguir = () => {
       if (limpAviso && abrirCorretiva) setTimeout(() => abrirCorretivaLimp(pid, limpAviso.fora, payload.numero, dataServico), 120);
-      else if (st === 'concluida' && antes !== 'concluida' && enviar) enviarOSConcluida(pid, gravada, () => perguntarLocal(pid, payload, () => perguntarRetorno(pid, vid, payload, null)));
-      else if (st === 'concluida' && antes !== 'concluida') setTimeout(() => perguntarLocal(pid, payload, () => perguntarRetorno(pid, vid, payload, () => oferecerWhatsOS(pid, vid))), 150);
+      else if (st === 'concluida' && antes !== 'concluida' && enviar) enviarOSConcluida(pid, gravada, () => perguntarLocal(pid, payload, () => o3Oferecer(pid, gravada, () => perguntarRetorno(pid, vid, payload, null))));
+      else if (st === 'concluida' && antes !== 'concluida') setTimeout(() => perguntarLocal(pid, payload, () => o3Oferecer(pid, gravada, () => perguntarRetorno(pid, vid, payload, () => oferecerWhatsOS(pid, vid)))), 150);
     };
     if (st === 'concluida' && antes !== 'concluida' && categoria === 'ordenha' && payload.revisao) mostrarRevisaoFeita(dataServico, payload.revisao.proximaRevisao, seguir);
     else seguir();
@@ -13569,6 +13581,7 @@
     if (tec) l1.push(tec);
     const linha = b.querySelector('.l1');
     linha.textContent = l1.filter(Boolean).join(' · ');
+    { const z = o3Prazo(o); if (z && z.cls) b.classList.add('o3-card-' + z.cls); }
     if (osAtrasada(o)) { linha.classList.add('atraso'); linha.textContent += ' · atrasada ' + plural(-diasAte(o.agendadaPara), 'dia', 'dias'); }
     const txt = osConcluida(o) ? (o.descricao || o.defeito) : (o.motivo || o.defeito || o.descricao);
     if (txt) { const t = b.querySelector('.os-card-txt'); t.textContent = txt; t.hidden = false; }
@@ -14737,6 +14750,7 @@
     });
     // urgentes primeiro; chamado mais antigo na frente; anotação com dia marcado antes das outras
     const dia = x => (x.r && x.r.data) || '9999';
+    itens.forEach(x => { const z = x.o && o3Prazo(x.o); if (z && z.cls) x.ordem = Math.min(x.ordem, z.cls === 'venc' ? .5 : .6); });   // prazo da Aurora vencendo vem na frente
     itens.sort((a, b) => a.ordem - b.ordem || (a.o && b.o ? (a.o.criadoEm || 0) - (b.o.criadoEm || 0) : a.an && b.an ? dia(a).localeCompare(dia(b)) || (b.an.criadoEm || 0) - (a.an.criadoEm || 0) : 0));
     return { itens, antigas };
   }
@@ -14796,10 +14810,11 @@
       b.type = 'button'; b.className = 'os-acao an-mini' + (primaria ? ' primaria' : ''); b.textContent = t; b.setAttribute('aria-label', rotulo);
       b.addEventListener('click', fn); ac.appendChild(b);
     };
-    if (ordem < 2) { const u = document.createElement('span'); u.className = 'os-urg'; u.textContent = 'Urgente'; corpo.prepend(u); }
+    if (ordem < 2 && !(o && o.urgencia !== 'urgente')) { const u = document.createElement('span'); u.className = 'os-urg'; u.textContent = 'Urgente'; corpo.prepend(u); }
     if (o) {
       txt.textContent = o.produtorNome || 'Produtor';
-      sub.textContent = [o.motivo || o.defeito || OS_TIPOS[tipoOS(o)], numOS(o.numero)].filter(Boolean).join(' · ');
+      sub.textContent = [o.motivo || o.defeito || OS_TIPOS[tipoOS(o)], numOS(o.numero), o.ordenha360 ? O360_ETIQUETA : ''].filter(Boolean).join(' · ');
+      { const z = o3Prazo(o); if (z) { const s = document.createElement('div'); s.className = 'o3-prazo' + (z.cls ? ' o3-' + z.cls : ''); s.textContent = z.txt; corpo.appendChild(s); if (z.cls) it.classList.add('o3-card-' + z.cls); } }
       corpo.setAttribute('role', 'button'); corpo.tabIndex = 0;
       corpo.addEventListener('click', () => abrirOSDoIndice(o, 'home'));
       corpo.addEventListener('keydown', e => { if (e.key === 'Enter') abrirOSDoIndice(o, 'home'); });
@@ -18588,8 +18603,10 @@
     opDepois = null;
     $('op-titulo').textContent = osPdfAtual.titulo || 'PDF da ' + numOS(v.numero);
     $('op-sub').textContent = osPdfAtual.sub || (p.nome || '') + ' · ' + OS_STATUS[statusOS(v)];
-    const compartilha = podeCompartilharPdf(), w = linkWhatsApp(p.telefone);
-    $('op-dica').textContent = !w
+    const compartilha = podeCompartilharPdf(), w = linkWhatsApp(p.telefone), aurora = !!osPdfAtual.aurora;
+    $('op-whats').textContent = aurora ? '📲 Mandar para a Aurora pelo WhatsApp' : '📲 Enviar ao produtor pelo WhatsApp';
+    $('op-email').hidden = !aurora;
+    $('op-dica').textContent = aurora ? (compartilha ? 'Abre o compartilhamento com o PDF anexado: escolha o WhatsApp ou o e-mail.' : w ? 'Baixa o PDF e abre a conversa: anexe o PDF, confira e envie.' : 'Cadastre o contato em Administração → Importar Ordenha360.') : !w
       ? 'Cadastre o WhatsApp do produtor.' + (compartilha ? ' Enquanto isso, o botão verde abre o compartilhamento e você escolhe a conversa.' : '')
       : compartilha ? 'Abre o compartilhamento do celular com o PDF anexado: escolha o WhatsApp e o produtor, confira e envie.'
       : 'Baixa o PDF e abre a conversa com o produtor com a mensagem pronta: anexe o PDF (clipe → Documento), confira e envie.';
@@ -18912,7 +18929,7 @@
     }
     if (automatico) return;
     const w = linkWhatsApp(p.telefone);
-    if (!w) { avisar('Cadastre o WhatsApp do produtor.'); return; }
+    if (!w) { avisar(osPdfAtual.aurora ? 'Cadastre o WhatsApp da Aurora em Administração → Importar Ordenha360.' : 'Cadastre o WhatsApp do produtor.'); return; }
     // sem compartilhar arquivo: abre a conversa com a mensagem pronta e baixa o PDF para anexar
     const janela = window.open(w + '?text=' + encodeURIComponent(msg), '_blank');
     if (janela) { try { janela.opener = null; } catch (e) {} }
@@ -22339,7 +22356,7 @@
   const TITULO_TELA = {
     admin: 'Administração', setor: () => (SETOR[setorAberto] || {}).nome || 'Setor', preventivas: 'Plano preventivo', calctec: 'Calculadoras técnicas', estoque: 'Estoque', painel: 'Painel', ordens: 'Manutenção',
     mais: 'Mais', encaminhamentos: 'Tarefas', calc: () => modoCliente ? 'Calculadora de preço' : 'Calculadora de margem', historico: 'Histórico de cálculos', produtores: 'Produtores',
-    rota: 'Rota do dia', mapa: 'Mapa dos produtores', produtor: 'Produtor', vendas: 'Venda', 'venda-form': 'Registrar venda', venda: 'Venda', orcamento: 'Orçamento', leite: 'Média de leite',
+    rota: 'Rota do dia', mapa: 'Mapa dos produtores', o360: 'Ordenha360', produtor: 'Produtor', vendas: 'Venda', 'venda-form': 'Registrar venda', venda: 'Venda', orcamento: 'Orçamento', leite: 'Média de leite',
     medias: 'Médias de leite', pmls: 'Mais Leite Saudável'
   };
   const ACAO_TELA = {
@@ -22513,8 +22530,8 @@
     const soOs = /^os\b/.test(t), soVenda = /^venda\b/.test(t);
     const bate = s => termos.every(x => s.includes(x));
     if (podeVer('produtores')) {
-      const l = produtores.filter(p => bate(normalizarBusca([p.nome, p.propriedade, p.matricula].filter(Boolean).join(' '))));
-      g.push(['Produtores', l.length, l.slice(0, BT_MAX).map(p => ({ tit: p.nome || 'Produtor', sub: localDoProdutor(p), ic: 'user', ir: () => openProdutor(p.id, { voltar: voltarDaTelaAtual() }) }))]);
+      const l = produtores.filter(p => bate(normalizarBusca([p.nome, p.propriedade, p.matricula, p.codigoAurora].filter(Boolean).join(' '))));
+      g.push(['Produtores', l.length, l.slice(0, BT_MAX).map(p => ({ tit: p.nome || 'Produtor', sub: [localDoProdutor(p), p.codigoAurora ? 'Aurora ' + p.codigoAurora : ''].filter(Boolean).join(' · '), ic: 'user', ir: () => openProdutor(p.id, { voltar: voltarDaTelaAtual() }) }))]);
       const loc = new Map();
       produtores.forEach(p => [['Linha', p.linha], ['Cidade', p.cidade]].forEach(([r, v]) => {
         const nome = String(v || '').trim(), k = r + normalizarBusca(nome);
@@ -25787,6 +25804,522 @@
   }
 
   // =====================================================================
+  // ORDENHA360 (AURORA): o técnico da Aurora avalia a ordenha e o relatório vira OS.
+  // A OS guarda tudo em ordenha360: { codigo, produtor, municipio, dataAvaliacao, prazo, tecnicoAurora, objetivo, propriedade, antes, tarefas,
+  // doProdutor, alertas, textoOriginal, ajustes, folhas, depois }. prazoAurora fica solto na OS (a Tela do setor usa).
+  // O id da OS é fixo (código + data da avaliação): em dois aparelhos, o mesmo relatório continua sendo uma OS só.
+  // =====================================================================
+  const O360_TIPO = 'ordenha360-aurora', O360_VERSAO = 1, O360_ETIQUETA = 'Ordenha360 · Aurora', O360_PRAZO_DIAS = 7;
+  const O360_SIT = { arrumado: 'Arrumado', pendente: 'Peça pendente', nao: 'Produtor não quis' };
+  const O360_LIM = { limp: 5, queda: 2, pulsosMin: 55, pulsosMax: 65, vacuo: 2 };
+  const o3Num = v => v === '' || v == null || isNaN(Number(v)) ? null : Number(v);
+  const o3Txt = (v, n = 400) => String(v == null ? '' : v).trim().slice(0, n);
+  const o3Lista = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
+  const o3Data = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '';
+  // ---------- um relatório do arquivo (ou da tela) no formato da OS ----------
+  function o3Ler(r) {
+    r = r && typeof r === 'object' ? r : {};
+    const o = r.ordenha || {}, p = r.propriedade || {};
+    const puls = o3Lista(o.pulsadores).slice(0, 40).map((x, i) => ({ n: o3Num(x && x.n) || i + 1, vacuo: o3Lista(x.vacuo).map(o3Num).filter(v => v != null), pulsos: o3Lista(x.pulsos).map(o3Num).filter(v => v != null),
+      relacao: o3Lista(x.relacao).map(v => o3Txt(v, 12)).filter(Boolean), limp: o3Num(x.limp), obs: o3Txt(x.obs),
+      ...Object.fromEntries(['faseA', 'faseB', 'faseC', 'faseD'].map(k => [k, o3Lista(x[k]).map(o3Num).filter(v => v != null)])) }));
+    const itens = o3Lista(r.itens).map(i => (typeof i === 'string' ? { texto: i, quem: 'tecnico', pecas: [] } : { texto: o3Txt(i && i.texto), quem: i && i.quem === 'produtor' ? 'produtor' : 'tecnico', pecas: o3Lista(i && i.pecas).map(x => o3Txt(x, 80)).filter(Boolean) })).filter(i => i.texto);
+    return {
+      codigo: o3Txt(r.codigoAurora, 30), produtor: o3Txt(r.produtor, 120), municipio: o3Txt(r.municipio, 80), filiada: o3Txt(r.filiada, 80), dataAvaliacao: o3Data(r.dataAvaliacao), prazo: o3Data(r.prazo),
+      tecnicoAurora: o3Txt(r.tecnicoAurora, 80), objetivo: o3Txt(r.objetivo, 200),
+      propriedade: { vacasLactacao: o3Num(p.vacasLactacao), vacasTotal: o3Num(p.vacasTotal), ordenhasDia: o3Num(p.ordenhasDia), litrosMes: o3Num(p.litrosMes), litrosVacaDia: o3Num(p.litrosVacaDia), tempoOrdenha: o3Txt(p.tempoOrdenha, 40), gordura: o3Num(p.gordura), proteina: o3Num(p.proteina), controleLeiteiro: !!p.controleLeiteiro },
+      antes: { tipo: o3Txt(o.tipo, 60), conjuntos: o3Num(o.conjuntos), extracao: o3Txt(o.extracao, 40), reguladorLocal: o3Txt(o.reguladorLocal, 60), medidorLeite: !!o.medidorLeite, umidadeVacuo: !!o.umidadeVacuo,
+        vacuo: o3Num(o.vacuoUnidadeFinal), vacuoMinimo: o3Num(o.vacuoMinimo), queda: o3Num(o.quedaVacuo), bomba: o3Num(o.medicaoBomba), bombaCap: o3Num(o.capBomba), bombaObs: o3Txt(o.medicaoBombaObs), regulador: o3Num(o.capRegulador),
+        vazamentos: !!o.vazamentos, vazamentosObs: o3Txt(o.vazamentosObs), tempTermostato: o3Num(o.tempLeiteTermostato), tempTermometro: o3Num(o.tempLeiteTermometro), cpp: o3Num(p.cpp), ccs: o3Num(p.ccs), pulsadores: puls },
+      tarefas: itens.filter(i => i.quem === 'tecnico').map((i, n) => ({ id: 't' + (n + 1), texto: i.texto, pecas: i.pecas, sit: '', obs: '' })),
+      doProdutor: itens.filter(i => i.quem === 'produtor').map(i => i.texto).concat(o3Lista(r.doProdutor).map(x => o3Txt(x && x.texto || x)).filter(Boolean)),
+      alertas: o3Lista(r.alertas).map(x => o3Txt(x)).filter(Boolean), ajustes: o3Txt(o.ajustesFeitosPelaAurora, 1000), textoOriginal: o3Txt(r.textoOriginal, 4000), folhas: [], depois: {}
+    };
+  }
+  const o3Id = x => 'o360_' + (chaveLugarId(x.codigo) || 's' + chaveLugarId(x.produtor + x.municipio)) + '_' + x.dataAvaliacao.replace(/-/g, '');
+  function chaveLugarId(s) { return normalizarBusca(s).replace(/[^a-z0-9]/g, '').slice(0, 60); }
+  function o3JaTem(x) { const id = o3Id(x); return ordensIndice.some(o => o.id === id) || (brutos['ordens'] || []).some(o => o.id === id); }
+  // { p, duvida }: pelo código da Aurora; depois por nome + município
+  function o3Produtor(x) {
+    const cod = chaveLugarId(x.codigo);
+    if (cod) { const l = produtores.filter(p => chaveLugarId(p.codigoAurora) === cod); if (l.length === 1) return { p: l[0], como: 'pelo código da Aurora' }; if (l.length > 1) return { duvida: 'mais de um produtor com este código' }; }
+    const nome = normalizarBusca(x.produtor).trim().replace(/\s+/g, ' '), mun = chaveLugar(x.municipio);
+    const mesmos = nome ? produtores.filter(p => normalizarBusca(p.nome).trim().replace(/\s+/g, ' ') === nome) : [];
+    const l = mesmos.filter(p => chaveLugar(p.cidade) === mun && mun);
+    if (l.length === 1) return cod && l[0].codigoAurora ? { duvida: 'mesmo nome e município, mas com outro código da Aurora (' + l[0].codigoAurora + ')' } : { p: l[0], como: 'pelo nome e município' };
+    return { duvida: l.length > 1 ? 'mais de um produtor com este nome' : mesmos.length ? 'mesmo nome em outro município' : 'não está no cadastro' };
+  }
+  // peça pelo nome: catálogo, depois os kits, depois uma só parecida no catálogo; senão, avulsa sem preço
+  function o3Peca(nome) {
+    let x = catDoLancado(null, null, nome);
+    if (x) return x;
+    const k = normalizarBusca(nome).trim(), raiz = s => normalizarBusca(s).trim().split(/\s+/).map(t => t.replace(/s$/, '')).join(' ');
+    for (const kit of kits) for (const i of kit.itens || []) if ((i.catId || i.pecaId) && (normalizarBusca(i.descricao) === k || raiz(i.descricao) === raiz(nome))) { x = itemDoKit(i); if (x) return x; }
+    const l = (catCache && catCache.itens || []).filter(i => raiz(i.descricao) === raiz(nome) && itemNaAtividade(i, 'leite'));
+    if (l.length === 1) return l[0];
+    const b = buscarCatalogo({ texto: raiz(nome), atividade: 'leite' });
+    return b.length === 1 ? b[0] : null;
+  }
+  function o3Pecas(tarefas) {
+    const nomes = [...new Map(tarefas.flatMap(t => t.pecas).map(n => [normalizarBusca(n), n])).values()], out = [];
+    nomes.forEach(n => {
+      const x = o3Peca(n);
+      if (x) { const it = itemDoCatalogo(x); out.push({ ...it, descricao: x.descricao || n, qtd: 1, valor: r2(it.precoUnit), valorManual: false }); }
+      else out.push({ pecaId: null, catId: null, codigo: '', descricao: n, unidade: 'un', marcaId: '', marcaNome: '', categoria: categoriaPorPalavra(n), origem: 'dentro', aliquota: aliquotaDaOrigem('dentro'),
+        qtd: 1, custoUnit: 0, margem: Number(config.margemPadrao), precoUnit: 0, precoManual: false, valor: 0, valorManual: false, avulsa: true, tipoItem: 'produto' });
+    });
+    return out.filter((p, i) => !p.catId || out.findIndex(q => q.catId === p.catId) === i);
+  }
+  // cria a OS; devolve false se o relatório já virou OS
+  async function o3Criar(x, pid, folhas) {
+    if (!x.dataAvaliacao || o3JaTem(x)) return false;
+    const id = o3Id(x), agora = Date.now();
+    if (navigator.onLine !== false && dbRef) { try { const d = await comPrazo(dbRef.doc('ordens/' + id).get(), 6000); if (d && d.exists) return false; } catch (e) {} }
+    try { await carregarCatalogo(); } catch (e) {}
+    const pecas = o3Pecas(x.tarefas), total = r2(pecas.reduce((s, p) => s + (Number(p.valor) || 0), 0)), p = produtorPorId(pid);
+    const doc = {
+      numero: proximoNumeroOS(), status: 'aberta', tipo: 'corretiva', categoria: 'ordenha', atividade: 'leite', data: todayISO(), motivo: 'Avaliação Aurora de ' + fmtDate(x.dataAvaliacao), urgencia: 'normal',
+      equipamentoProblema: null, equipamentos: [], equipamentosNomes: {}, pecas, totalPecas: total, maoDeObra: 0, total, fotos: [],
+      ...(tecnicoDaLinha(p) ? { tecnicoId: tecnicoDaLinha(p) } : {}), prazoAurora: x.prazo || '', ordenha360: { ...x, folhas: folhas || [] },
+      criadoPor: viewerId || null, criadoEm: agora, historico: [{ acao: 'abriu', status: 'aberta', por: viewerId || null, em: agora }]
+    };
+    const r = await gravarOS(pid, id, doc);
+    if (r && r.recusado) return false;
+    if (p && x.codigo && !p.codigoAurora) updateProdutor(pid, { codigoAurora: x.codigo });
+    registrarAtividade('abriu', 'os', id, ((p && p.nome) || '') + ' · ' + numOS(doc.numero), O360_ETIQUETA);
+    return true;
+  }
+
+  // ---------- Administração → Importar Ordenha360 ----------
+  var o3Imp = null, auroraContato = { nome: '', fone: '', email: '' }, auroraDoBanco = false;
+  function aplicarAurora(doc) {
+    if (DEMO_ATIVO && auroraDoBanco === 'demo') return;
+    auroraDoBanco = !!doc;
+    auroraContato = { nome: (doc && doc.nome) || '', fone: (doc && doc.fone) || '', email: (doc && doc.email) || '' };
+    pintarAuroraContato();
+  }
+  function pintarAuroraContato() {
+    if ($('adm-sec-o360').contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    $('o3-c-nome').value = auroraContato.nome; $('o3-c-fone').value = auroraContato.fone ? mascaraTelefone(auroraContato.fone, true) : ''; $('o3-c-email').value = auroraContato.email;
+  }
+  $('o3-c-fone').addEventListener('input', e => { e.target.value = mascaraTelefone(e.target.value); });
+  $('o3-c-salvar').addEventListener('click', async () => {
+    if (!ehAdmin()) return;
+    const c = { nome: $('o3-c-nome').value.trim(), fone: mascaraTelefone($('o3-c-fone').value, true), email: $('o3-c-email').value.trim() };
+    if (c.fone && !chaveTelefone(c.fone)) { avisar('Confira o WhatsApp: faltam números (DDD e número).'); return; }
+    if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) { avisar('Confira o e-mail: parece incompleto.'); return; }
+    auroraContato = c;
+    if (DEMO_ATIVO) { auroraDoBanco = 'demo'; avisoRapido('Salvo (só na demonstração).'); return; }
+    const r = await gravar('set', 'config/aurora', { ...c, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
+    if (!r || !r.recusado) avisoRapido('Contato salvo.');
+  });
+  $('o3-arq').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f || !ehAdmin()) return;
+    let d = null;
+    try { d = JSON.parse(await f.text()); } catch (x) {}
+    o3Previa(d);
+  });
+  function o3Previa(d) {
+    if (!d || d.tipo !== O360_TIPO || !Array.isArray(d.relatorios)) { avisar('Este arquivo não é do Ordenha360 da Aurora.'); return; }
+    if (Number(d.versao) !== O360_VERSAO) { avisar('Este arquivo é da versão ' + o3Txt(d.versao, 10) + '. O app lê a versão ' + O360_VERSAO + '.'); return; }
+    if (!ordensConfiavel) { avisar('A lista de OS ainda está chegando da internet. Espere um pouco e tente de novo (é para não importar repetido).'); return; }
+    const vistos = new Set();
+    o3Imp = d.relatorios.slice(0, 300).map(r => {
+      const x = o3Ler(r), id = o3Id(x), rep = vistos.has(id);
+      vistos.add(id);
+      const c = { x, ja: rep || o3JaTem(x), erro: !x.dataAvaliacao ? 'Sem a data da avaliação.' : !x.produtor && !x.codigo ? 'Sem produtor.' : '', pid: null, como: '', duvida: '' };
+      const a = o3Produtor(x);
+      c.pid = a.p ? a.p.id : null; c.como = a.como || ''; c.duvida = a.duvida || '';
+      c.sel = !c.ja && !c.erro && !!c.pid;
+      return c;
+    });
+    o3PintarPrevia();
+    $('modal-o360').hidden = false;
+    $('modal-o360').querySelector('.modal-sheet').scrollTop = 0;
+  }
+  function o3Ul(box, tit, l) {
+    if (!l.length) return;
+    const h = document.createElement('div'); h.className = 'section-label'; h.style.margin = '4px 0 0'; h.textContent = tit + ' (' + l.length + ')';
+    const u = document.createElement('ul'); l.forEach(t => { const li = document.createElement('li'); li.textContent = t; u.appendChild(li); });
+    box.append(h, u);
+  }
+  function o3PintarPrevia() {
+    const box = $('o3i-lista');
+    box.innerHTML = '';
+    o3Imp.forEach((c, i) => {
+      const x = c.x, d = document.createElement('div');
+      d.className = 'o3i-card' + (c.ja ? ' ja' : ''); d.dataset.i = i;
+      const topo = document.createElement('label'); topo.className = 'o3i-topo';
+      const ch = document.createElement('input'); ch.type = 'checkbox'; ch.checked = c.sel; ch.disabled = c.ja || !!c.erro || !c.pid; ch.setAttribute('aria-label', 'Importar ' + x.produtor);
+      ch.addEventListener('change', () => { c.sel = ch.checked; o3BotaoPrevia(); });
+      const t = document.createElement('span'), b = document.createElement('b'), s = document.createElement('span');
+      b.textContent = x.produtor || 'Sem nome'; s.className = 'leite-ficha-sub';
+      s.textContent = [x.municipio, x.codigo ? 'código ' + x.codigo : '', 'avaliação de ' + (fmtDate(x.dataAvaliacao) || '?'), x.prazo ? 'prazo ' + fmtDate(x.prazo) : 'sem prazo', x.tecnicoAurora].filter(Boolean).join(' · ');
+      t.append(b, s); topo.append(ch, t); d.appendChild(topo);
+      const st = document.createElement('div'); st.className = 'o3i-prod';
+      const txt = document.createElement('div'); txt.style.flex = '1 1 100%';
+      const p = c.pid ? produtorPorId(c.pid) : null;
+      txt.textContent = c.ja ? 'Já importado: este relatório vai ser pulado.' : c.erro ? c.erro : p ? 'Produtor: ' + p.nome + (localDoProdutor(p) ? ' · ' + localDoProdutor(p) : '') + (c.como ? ' (' + c.como + ')' : '') : 'Produtor não reconhecido: ' + c.duvida + '.';
+      if (!p && !c.ja) txt.className = 'o3-venc';
+      st.appendChild(txt);
+      if (!c.ja && !c.erro) {
+        const bt = (rot, fn) => { const y = document.createElement('button'); y.type = 'button'; y.className = 'btn-secondary'; y.textContent = rot; y.addEventListener('click', fn); st.appendChild(y); };
+        const usar = pid => { c.pid = pid; c.como = 'escolhido por você'; c.sel = true; o3PintarPrevia(); };
+        bt(p ? 'Trocar produtor' : 'Escolher produtor', () => escolherProdutor('Quem é ' + (x.produtor || 'este produtor') + '?', usar));
+        if (!p) bt('+ Cadastrar', () => abrirCadastroRapido(x.produtor, id => usar(id), { cidade: cidadeDoNome(x.municipio), codigoAurora: x.codigo }));
+      }
+      d.appendChild(st);
+      if (!c.ja) { o3Ul(d, 'Para o técnico', x.tarefas.map(y => y.texto)); o3Ul(d, 'Do produtor', x.doProdutor); o3Ul(d, 'Alertas', x.alertas); }
+      box.appendChild(d);
+    });
+    const ja = o3Imp.filter(c => c.ja).length, sem = o3Imp.filter(c => !c.ja && !c.erro && !c.pid).length;
+    $('o3i-sub').textContent = plural(o3Imp.length, 'relatório no arquivo', 'relatórios no arquivo') + (ja ? ' · ' + plural(ja, 'já importado', 'já importados') : '') + (sem ? ' · ' + sem + ' sem produtor' : '') + '.';
+    o3BotaoPrevia();
+  }
+  function o3BotaoPrevia() { const n = o3Imp.filter(c => c.sel && c.pid && !c.ja).length; $('o3i-importar').disabled = !n; $('o3i-importar').textContent = n ? 'Importar ' + n : 'Importar'; }
+  $('o3i-cancelar').addEventListener('click', () => { o3Imp = null; $('modal-o360').hidden = true; });
+  $('o3i-importar').addEventListener('click', async () => {
+    const l = o3Imp.filter(c => c.sel && c.pid && !c.ja), b = $('o3i-importar');
+    b.disabled = true; b.textContent = 'Importando…';
+    let n = 0, ja = 0;
+    for (const c of l) { if (await o3Criar(c.x, c.pid)) n++; else ja++; }
+    o3Imp = null;
+    $('modal-o360').hidden = true;
+    avisar(plural(n, 'OS criada', 'OS criadas') + ' em "Para agendar".' + (ja ? ' ' + plural(ja, 'já importado foi pulado', 'já importados foram pulados') + '.' : '') + ' Confira as peças sem preço antes de concluir.');
+  });
+
+  // ---------- na OS: tarefas, o que é do produtor, alertas e as medições ----------
+  var o3F = null;   // o que está na OS aberta: { d, tarefas, depois }
+  const o3Conta = d => { const l = (d && d.tarefas) || [], n = s => l.filter(t => t.sit === s).length; return { n: l.length, arrumado: n('arrumado'), pendente: n('pendente'), nao: n('nao'), falta: l.filter(t => !t.sit).length }; };
+  function o3Prazo(o) {
+    if (!o || !o.ordenha360 || !o.prazoAurora || !osAtiva(o)) return null;
+    const d = diasAte(o.prazoAurora);
+    return { d, cls: d < 0 ? 'venc' : d <= O360_PRAZO_DIAS ? 'breve' : '', txt: d < 0 ? 'prazo da Aurora vencido em ' + fmtDate(o.prazoAurora) : d === 0 ? 'prazo da Aurora hoje' : 'prazo da Aurora ' + fmtDate(o.prazoAurora).slice(0, 5) + (d <= O360_PRAZO_DIAS ? ' (' + plural(d, 'dia', 'dias') + ')' : '') };
+  }
+  // [chave, rótulo, unidade]
+  const O360_MED = [['vacuo', 'Vácuo da linha', 'kPa'], ['queda', 'Queda de vácuo', 'kPa'], ['bomba', 'Bomba (medição)', 'L/min'], ['regulador', 'Regulador', 'L/min']];
+  const O360_PULS = [['vacuo', 'Vácuo', 'kPa'], ['pulsos', 'Pulsos', 'ppm'], ['relacao', 'Relação', ''], ['limp', 'Limp', '%']];
+  const o3Vals = v => o3Lista(v).filter(x => x !== '' && x != null);
+  const o3Fmt = v => [...new Set(o3Vals(v).map(x => typeof x === 'number' ? numTxt(x) : String(x)))].join(' / ');
+  // passa do limite? (a linha é o vácuo do mesmo lado: antes com antes, depois com depois)
+  function o3Fora(k, v, linha) {
+    return o3Vals(v).some(x => { const n = Number(x); if (isNaN(n)) return false;
+      return k === 'limp' ? Math.abs(n) > O360_LIM.limp : k === 'queda' ? n > O360_LIM.queda : k === 'pulsos' ? n < O360_LIM.pulsosMin || n > O360_LIM.pulsosMax : k === 'pvacuo' ? linha != null && Math.abs(n - linha) > O360_LIM.vacuo + 1e-9 : false; });
+  }
+  // [{ rot, sub, antes, depois, foraA, foraD }] para a tela e para o PDF
+  function o3Linhas(d) {
+    const a = d.antes || {}, p = d.depois || {}, out = [];
+    O360_MED.forEach(([k, r, u]) => out.push({ k, rot: r + (u ? ' (' + u + ')' : ''), antes: o3Fmt(a[k]) || (k === 'bomba' && a.bombaObs) || '', depois: o3Fmt(p[k]), foraA: o3Fora(k, a[k]), foraD: o3Fora(k, p[k]) }));
+    const ns = [...new Set((a.pulsadores || []).map(x => x.n).concat((p.pulsadores || []).map(x => x.n)))].sort((x, y) => x - y);
+    ns.forEach(n => {
+      const x = (a.pulsadores || []).find(y => y.n === n) || {}, y = (p.pulsadores || []).find(z => z.n === n) || {};
+      out.push({ titulo: 'Pulsador ' + n + (x.obs ? ' · ' + x.obs : '') });
+      O360_PULS.forEach(([k, r, u]) => { const kk = k === 'vacuo' ? 'pvacuo' : k; out.push({ k, n, rot: r + (u ? ' (' + u + ')' : ''), antes: o3Fmt(x[k]), depois: o3Fmt(y[k]), foraA: o3Fora(kk, x[k], a.vacuo), foraD: o3Fora(kk, y[k], p.vacuo) }); });
+    });
+    return out;
+  }
+  function o3Pintar() {
+    const tem = !!o3F, exec = osStatus !== 'cancelada';
+    $('os-sec-o360').hidden = !tem;
+    $('os-sec-o360med').hidden = !tem || !exec || !(osStatus === 'andamento' || osStatus === 'concluida');
+    if (!tem) return;
+    const d = o3F.d, cab = $('o3-cab'), pz = o3Prazo({ ordenha360: d, prazoAurora: d.prazo, status: osStatus });
+    cab.innerHTML = '';
+    const s = document.createElement('span'); s.className = 'o3-tag'; s.textContent = O360_ETIQUETA; cab.appendChild(s);
+    const i = document.createElement('span'); i.className = 'leite-ficha-sub'; i.textContent = ['avaliação de ' + fmtDate(d.dataAvaliacao), d.codigo ? 'código ' + d.codigo : '', d.tecnicoAurora].filter(Boolean).join(' · '); cab.appendChild(i);
+    if (pz) { const z = document.createElement('span'); z.className = 'o3-prazo' + (pz.cls ? ' o3-' + pz.cls : ''); z.textContent = pz.txt; cab.appendChild(z); }
+  }
+  function o3PintarTarefas() {
+    const box = $('o3-tarefas'), ot = $('o3-outros'), d = o3F.d;
+    box.innerHTML = ''; ot.innerHTML = '';
+    o3F.tarefas.forEach(t => {
+      const it = document.createElement('div'); it.className = 'o3-tarefa'; it.dataset.t = t.id;
+      const x = document.createElement('div'); x.className = 'o3-tarefa-txt'; x.textContent = t.texto;
+      const bs = document.createElement('div'); bs.className = 'o3-bts';
+      const obs = document.createElement('input'); obs.type = 'text'; obs.maxLength = 200; obs.placeholder = 'Observação'; obs.value = t.obs || ''; obs.setAttribute('aria-label', 'Observação: ' + t.texto);
+      obs.addEventListener('input', () => { t.obs = obs.value; });
+      const pintar = () => { bs.querySelectorAll('button').forEach(b => { const on = b.dataset.s === t.sit; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }); obs.hidden = !t.sit || (t.sit === 'arrumado' && !t.obs); };
+      Object.entries(O360_SIT).forEach(([k, r]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao'; b.dataset.s = k; b.textContent = r; b.addEventListener('click', () => { t.sit = t.sit === k ? '' : k; pintar(); }); bs.appendChild(b); });
+      pintar();
+      it.append(x, bs, obs); box.appendChild(it);
+    });
+    const bloco = (tit, l, cls) => { if (!l || !l.length) return; const b = document.createElement('div'); b.className = 'o3-bloco' + (cls ? ' ' + cls : ''); o3Ul(b, tit, l); ot.appendChild(b); };
+    bloco('Do produtor', d.doProdutor);
+    bloco('Alertas', d.alertas, 'alerta');
+    if (d.ajustes) bloco('Ajustes feitos pela Aurora', [d.ajustes]);
+    const a = d.antes || {};
+    bloco('Na avaliação', [a.ccs != null ? 'CCS ' + numTxt(a.ccs) + (a.cpp != null ? ' · CPP ' + numTxt(a.cpp) : '') : a.cpp != null ? 'CPP ' + numTxt(a.cpp) : '', a.tempTermometro != null || a.tempTermostato != null ? 'Leite: ' + [a.tempTermostato != null ? numTxt(a.tempTermostato) + ' °C no termostato' : '', a.tempTermometro != null ? numTxt(a.tempTermometro) + ' °C no termômetro' : ''].filter(Boolean).join(', ') : '',
+      a.vazamentos ? 'Vazamentos' + (a.vazamentosObs ? ': ' + a.vazamentosObs : '') : '', [a.tipo, a.conjuntos != null ? plural(a.conjuntos, 'conjunto', 'conjuntos') : ''].filter(Boolean).join(', ')].filter(Boolean));
+    const fs = $('o3-folhas'); fs.innerHTML = '';
+    (d.folhas || []).forEach((f, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'foto-mini-form'; b.setAttribute('aria-label', 'Ver a folha ' + (i + 1)); const im = document.createElement('img'); im.src = f.mini; im.alt = ''; b.appendChild(im); b.addEventListener('click', () => abrirVisualizador(currentProdutorId, d.folhas, i)); fs.appendChild(b); });
+  }
+  function o3PintarMed() {
+    const box = $('o3-med'), tb = document.createElement('table');
+    tb.className = 'o3-med';
+    tb.innerHTML = '<thead><tr><th>Medida</th><th>Antes</th><th>Depois</th></tr></thead><tbody></tbody>';
+    const corpo = tb.querySelector('tbody');
+    const cor = () => { const ls = o3Linhas({ antes: o3F.d.antes, depois: o3F.depois }); corpo.querySelectorAll('input').forEach(i => { const l = ls.find(x => x.k === i.dataset.k && String(x.n || '') === i.dataset.n); i.classList.toggle('o3-fora', !!l && l.foraD); }); };
+    o3Linhas({ antes: o3F.d.antes, depois: o3F.depois }).forEach(l => {
+      const tr = document.createElement('tr');
+      if (l.titulo) { tr.className = 'o3-sub'; const td = document.createElement('td'); td.colSpan = 3; td.textContent = l.titulo; tr.appendChild(td); corpo.appendChild(tr); return; }
+      const r = document.createElement('td'), a = document.createElement('td'), d = document.createElement('td'), inp = document.createElement('input');
+      r.textContent = l.rot; a.textContent = l.antes || '—'; if (l.foraA) a.className = 'o3-fora';
+      inp.type = 'text'; inp.className = 'mono-input'; inp.inputMode = l.k === 'relacao' ? 'text' : 'decimal'; inp.autocomplete = 'off'; inp.value = l.depois; inp.placeholder = l.k === 'relacao' ? '60:40' : '';
+      inp.dataset.k = l.k; inp.dataset.n = l.n || ''; inp.setAttribute('aria-label', (l.n ? 'Pulsador ' + l.n + ', ' : '') + l.rot + ', depois');
+      inp.addEventListener('input', () => {
+        const t = inp.value.trim(), v = t === '' ? null : l.k === 'relacao' ? t.slice(0, 12) : lerDigitado(t);
+        if (!l.n) o3F.depois[l.k] = v;
+        else { const ps = o3F.depois.pulsadores = o3F.depois.pulsadores || []; let p = ps.find(x => x.n === l.n); if (!p) { p = { n: l.n }; ps.push(p); } p[l.k] = v; }
+        cor();
+      });
+      d.appendChild(inp); tr.append(r, a, d); corpo.appendChild(tr);
+    });
+    box.innerHTML = ''; box.appendChild(tb);
+    cor();
+  }
+  OS_EXTRAS.push({
+    preparar(existing) {
+      const d = existing && existing.ordenha360;
+      o3F = d ? { d, tarefas: clonar(d.tarefas || []), depois: clonar(d.depois || {}) } : null;
+      if (o3F) { o3PintarTarefas(); o3PintarMed(); }
+      o3Pintar();
+    },
+    pintar() { o3Pintar(); },
+    ler() {
+      if (!o3F) return { campos: {}, temAlgo: false };
+      return { campos: { ordenha360: { ...o3F.d, tarefas: clonar(o3F.tarefas), depois: clonar(o3F.depois) } }, temAlgo: o3F.tarefas.some(t => t.sit) };
+    },
+    cartao(card, v) {
+      const d = v.ordenha360;
+      if (!d) return;
+      const x = document.createElement('div'), c = o3Conta(d), pz = o3Prazo(v);
+      x.className = 'o3-cab';
+      const t = document.createElement('span'); t.className = 'o3-tag'; t.textContent = O360_ETIQUETA; x.appendChild(t);
+      const s = document.createElement('span'); s.className = 'leite-ficha-sub'; s.textContent = [plural(c.n, 'tarefa', 'tarefas'), c.arrumado ? c.arrumado + ' arrumado' : '', c.pendente ? c.pendente + ' com peça pendente' : '', c.nao ? c.nao + ' não quis' : ''].filter(Boolean).join(' · '); x.appendChild(s);
+      if (pz) { const z = document.createElement('span'); z.className = 'o3-prazo' + (pz.cls ? ' o3-' + pz.cls : ''); z.textContent = pz.txt; x.appendChild(z); }
+      card.appendChild(x);
+      if (osConcluida(v) && podeVer('exportar')) { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao'; b.textContent = 'Relatório de retorno para a Aurora'; b.addEventListener('click', e => { e.stopPropagation(); o3Enviar(v, currentProdutorId, b); }); card.appendChild(b); }
+    },
+    resumo(o, soTexto) {
+      if (!o.ordenha360) return [];
+      const pz = o3Prazo(o), out = [{ txt: O360_ETIQUETA, cls: 'o3-tag' }];
+      if (pz && !soTexto) out.push({ txt: pz.txt, cls: 'o3-prazo' + (pz.cls ? ' o3-' + pz.cls : '') });
+      return out;
+    }
+  });
+
+  // ---------- relatório de retorno para a Aurora (sem preço, custo ou margem) ----------
+  async function pdfO360(v, pid) {
+    const JsPDF = await carregarJsPDF(), doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' }));
+    const p = produtoresTodos.find(x => x.id === pid) || {}, d = v.ordenha360;
+    const W = 210, H = 297, M = 14, LARG = W - 2 * M, VERDE = [11, 107, 58], OURO = [242, 184, 75], TINTA = [22, 34, 27], SUAVE = [90, 106, 96], LINHA = [225, 231, 226], FUNDO = [243, 245, 242], VERMELHO = [181, 65, 43];
+    const fonte = (t, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(t); }, cor = c => doc.setTextColor(...c);
+    let y;
+    const topo = primeira => {
+      doc.setFillColor(...VERDE); doc.rect(0, 0, W, primeira ? 34 : 11, 'F'); doc.setFillColor(...OURO); doc.rect(0, primeira ? 34 : 11, W, 1.2, 'F');
+      if (!primeira) { fonte(9, 'bold'); cor([255, 255, 255]); doc.text(pdfTxt('Retorno Ordenha360 · ' + (p.nome || '')), M, 7.3); y = 20; return; }
+      doc.setFillColor(255, 255, 255); doc.roundedRect(M, 8, 46, 17, 3, 3, 'F');
+      try { doc.addImage(logoParaPdf(), 'PNG', M + 2, 10.96, 42, 11.08, 'logo', 'FAST'); } catch (e) {}
+      cor([255, 255, 255]); fonte(16, 'bold'); doc.text('Relatório de retorno para a Aurora', M + 52, 16); fonte(9.5); doc.text(pdfTxt('Ordenha360 · ' + numOS(v.numero)), M + 52, 22.5);
+      y = 46;
+    };
+    const garantir = h => { if (y + h > H - 16) { doc.addPage(); topo(false); } };
+    const titulo = t => { garantir(16); y += 3; fonte(11.5, 'bold'); cor(VERDE); doc.text(pdfTxt(t), M, y); doc.setDrawColor(...OURO); doc.setLineWidth(0.5); doc.line(M, y + 1.8, M + LARG, y + 1.8); y += 7.5; };
+    const texto = (t, o = {}) => { fonte(o.tam || 10, o.estilo); cor(o.cor || TINTA); doc.splitTextToSize(pdfTxt(t), LARG - (o.x || 0)).forEach(l => { garantir(5); doc.text(l, M + (o.x || 0), y); y += 4.7; }); };
+    topo(true);
+    fonte(15, 'bold'); cor(TINTA);
+    doc.splitTextToSize(pdfTxt(p.nome || d.produtor || 'Produtor'), LARG).forEach(l => { doc.text(l, M, y); y += 6.5; });
+    texto([p.linha, p.cidade || d.municipio].filter(Boolean).join(' · '), { cor: SUAVE });
+    y += 2;
+    [['Código na Aurora', d.codigo || p.codigoAurora || '-'], ['Data da avaliação', fmtDate(d.dataAvaliacao)], ['Data da visita', fmtDate(v.data)], ['Prazo', d.prazo ? fmtDate(d.prazo) : 'sem prazo'], ['Técnico da Aurora', d.tecnicoAurora || '-'], ['Técnico da Auriverde', nomeReal(v.tecnicoId) || '-']]
+      .forEach(([r, t], i) => { const x = M + (i % 3) * (LARG / 3); fonte(7.5, 'bold'); cor(SUAVE); doc.text(pdfTxt(r).toUpperCase(), x, y); fonte(10, 'bold'); cor(TINTA); doc.text(doc.splitTextToSize(pdfTxt(t), LARG / 3 - 4).slice(0, 1), x, y + 4.8); if (i % 3 === 2) y += 11; });
+    titulo('O que foi feito');
+    (d.tarefas || []).forEach(t => {
+      const sit = O360_SIT[t.sit] || 'Sem resposta', l = doc.splitTextToSize(pdfTxt(t.texto), LARG - 46), o = t.obs ? doc.splitTextToSize(pdfTxt('Obs.: ' + t.obs), LARG - 46) : [];
+      garantir((l.length + o.length) * 4.7 + 3);
+      fonte(9.5, 'bold'); cor(t.sit === 'arrumado' ? VERDE : t.sit ? VERMELHO : SUAVE); doc.text(pdfTxt(sit), W - M, y, { align: 'right' });
+      fonte(10); cor(TINTA); l.forEach(x => { doc.text(x, M, y); y += 4.7; });
+      cor(SUAVE); fonte(9); o.forEach(x => { doc.text(x, M, y); y += 4.7; });
+      doc.setDrawColor(...LINHA); doc.setLineWidth(0.2); doc.line(M, y - 1.8, W - M, y - 1.8); y += 2;
+    });
+    if (v.descricao) { titulo('Serviço feito'); texto(v.descricao); }
+    if ((d.doProdutor || []).length) { titulo('Ficou com o produtor'); d.doProdutor.forEach(t => texto('• ' + t)); }
+    titulo('Medições: antes (Aurora) e depois (Auriverde)');
+    const cab = () => { doc.setFillColor(...VERDE); doc.rect(M, y - 4.6, LARG, 7, 'F'); fonte(8.5, 'bold'); cor([255, 255, 255]); doc.text('Medida', M + 2, y); doc.text('Antes', M + LARG * .6, y, { align: 'center' }); doc.text('Depois', M + LARG * .86, y, { align: 'center' }); y += 6.5; };
+    garantir(16); cab();
+    o3Linhas(d).forEach(l => {
+      if (y + 6 > H - 16) { doc.addPage(); topo(false); cab(); }
+      if (l.titulo) { doc.setFillColor(...FUNDO); doc.rect(M, y - 4.2, LARG, 6, 'F'); fonte(9, 'bold'); cor(TINTA); doc.text(doc.splitTextToSize(pdfTxt(l.titulo), LARG - 4).slice(0, 1), M + 2, y); y += 6; return; }
+      fonte(9.2); cor(TINTA); doc.text(pdfTxt(l.rot), M + 2, y);
+      const cel = (t, x, fora) => { fonte(9.2, fora ? 'bold' : 'normal'); cor(fora ? VERMELHO : TINTA); doc.text(doc.splitTextToSize(pdfTxt((t || '-') + (fora ? ' !' : '')), LARG * .25).slice(0, 1), x, y, { align: 'center' }); };
+      cel(l.antes, M + LARG * .6, l.foraA); cel(l.depois, M + LARG * .86, l.foraD);
+      doc.setDrawColor(...LINHA); doc.setLineWidth(0.2); doc.line(M, y + 1.6, W - M, y + 1.6); y += 5.8;
+    });
+    texto('! = fora do limite: Limp acima de 5%, queda acima de 2 kPa, pulsos fora de 55 a 65 ou vácuo do pulsador a mais de 2 kPa da linha.', { tam: 8, cor: SUAVE });
+    const fotos = [];
+    for (const f of (v.fotos || []).slice(0, 4)) fotos.push((await obterFoto(pid, f.id)).url || f.mini);
+    if (fotos.length) { titulo('Fotos'); const fw = (LARG - 12) / 4, fh = fw * .75; garantir(fh + 4); fotos.forEach((s, i) => { try { doc.addImage(s, 'JPEG', M + i * (fw + 4), y, fw, fh); } catch (e) {} }); y += fh + 5; }
+    garantir(40); y += 4;
+    const aw = (LARG - 12) / 2, ly = y + (aw - 4) * .3 + 2;
+    if (v.assinatura) pdfAssinatura(doc, v.assinatura, M + 2, y, aw - 4, (aw - 4) * .3);
+    else if (v.produtorAusente) { fonte(11, 'bold'); cor(TINTA); doc.text('PRODUTOR AUSENTE', M + aw / 2, ly - 4, { align: 'center' }); }
+    doc.setDrawColor(...SUAVE); doc.setLineWidth(0.3); doc.line(M, ly, M + aw, ly); doc.line(M + aw + 12, ly, W - M, ly);
+    fonte(8.5, 'bold'); cor(TINTA); doc.text(pdfTxt(v.assinadoPor || p.nome || 'Produtor'), M, ly + 4.5); doc.text(pdfTxt(nomeReal(v.tecnicoId) || 'Técnico'), M + aw + 12, ly + 4.5);
+    fonte(7.5); cor(SUAVE); doc.text(pdfTxt('Produtor' + (v.assinadaEm ? ' · assinado em ' + new Date(v.assinadaEm).toLocaleDateString('pt-BR') : '')), M, ly + 8.3); doc.text('Técnico responsável', M + aw + 12, ly + 8.3);
+    const n = doc.getNumberOfPages();
+    for (let i = 1; i <= n; i++) { doc.setPage(i); fonte(8); cor(SUAVE); doc.text(pdfTxt('Auriverde Posto 66 · gerado em ' + new Date().toLocaleDateString('pt-BR')), M, H - 6.5); doc.text('Página ' + i + ' de ' + n, W - M, H - 6.5, { align: 'right' }); }
+    return { blob: doc.output('blob'), p };
+  }
+  async function o3Enviar(v, pid, btn, depois) {
+    const txt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Gerando PDF…'; }
+    let ok = false;
+    try {
+      const { blob, p } = await pdfO360(v, pid), d = v.ordenha360;
+      osPdfAtual = { blob, nome: nomeArquivoDemo('retorno-aurora-' + slug(p.nome || d.produtor || 'produtor') + '-' + v.data + '.pdf'), v, p: { nome: p.nome, telefone: auroraContato.fone }, titulo: 'Retorno para a Aurora', sub: (p.nome || '') + ' · ' + numOS(v.numero), aurora: true,
+        msg: 'Olá' + (auroraContato.nome ? ', ' + primeiroNome(auroraContato.nome) : '') + '! Segue o retorno do Ordenha360 de ' + (p.nome || d.produtor) + (d.codigo ? ' (código ' + d.codigo + ')' : '') + ', avaliação de ' + fmtDate(d.dataAvaliacao) + '.' };
+      mostrarPdfOS();
+      opDepois = depois || null;
+      ok = true;
+    } catch (e) { extraErro(e); await avisar('A OS está salva, mas não consegui gerar o relatório. Verifique a internet e tente de novo.'); }
+    finally { if (btn) { btn.disabled = false; btn.textContent = txt; } }
+    if (!ok && depois) depois();
+  }
+  // e-mail: com o compartilhamento do aparelho o PDF já vai junto; senão, baixa o PDF e abre o e-mail pronto para anexar
+  $('op-email').addEventListener('click', async () => {
+    if (!osPdfAtual || !osPdfAtual.aurora) return;
+    const { blob, nome, msg, titulo } = osPdfAtual;
+    baixarArquivo(nome, blob, 'o PDF');
+    const a = document.createElement('a');
+    a.href = 'mailto:' + encodeURIComponent(auroraContato.email).replace('%40', '@') + '?subject=' + encodeURIComponent(titulo) + '&body=' + encodeURIComponent(msg + '\n\n(O PDF foi baixado neste aparelho: anexe o arquivo ' + nome + '.)');
+    a.click();
+  });
+  // concluiu uma OS do Ordenha360: oferece o relatório antes do retorno
+  async function o3Oferecer(pid, v, depois) {
+    if (!v.ordenha360 || !podeVer('exportar')) { depois(); return; }
+    if (await abrirDialogo('Gerar o relatório de retorno para a Aurora?', { ok: 'Gerar relatório', cancelar: 'Agora não' })) o3Enviar(v, pid, null, depois);
+    else depois();
+  }
+
+  // ---------- Mais → Ordenha360 ----------
+  function o3Todas() { return osVisiveis().filter(o => o.ordenha360 && statusOS(o) !== 'cancelada'); }
+  function o3Numeros(l) {
+    const prod = f => new Set(l.filter(f).map(o => o.produtorId)).size, pend = o => osConcluida(o) && o3Conta(o.ordenha360).pendente > 0;
+    return { aval: prod(() => true), resol: prod(o => osConcluida(o) && !o3Conta(o.ordenha360).pendente), pend: prod(pend), venc: prod(o => { const z = o3Prazo(o); return !!z && !!z.cls; }) };
+  }
+  function abrirO360() { showView('o360'); renderO360(); }
+  function renderO360() {
+    if (document.body.dataset.view !== 'o360') return;
+    const todas = o3Todas(), mes = o => String(o.ordenha360.dataAvaliacao || '').slice(0, 7), tec = o => o.ordenha360.tecnicoAurora || 'Sem nome';
+    encherSelect($('o3p-mes'), [['', 'Todos os meses']].concat([...new Set(todas.map(mes))].sort().reverse().map(m => [m, fmtMesLongo(m)])), $('o3p-mes').value || '');
+    encherSelect($('o3p-tec'), [['', 'Todos da Aurora']].concat([...new Set(todas.map(tec))].sort().map(t => [t, t])), $('o3p-tec').value || '');
+    const l = todas.filter(o => (!$('o3p-mes').value || mes(o) === $('o3p-mes').value) && (!$('o3p-tec').value || tec(o) === $('o3p-tec').value)), n = o3Numeros(l);
+    $('o3p-sub').textContent = plural(l.length, 'relatório', 'relatórios');
+    const kb = $('o3p-kpis'); kb.innerHTML = '';
+    [['Produtores avaliados', n.aval, ''], ['Resolvidos', n.resol, ''], ['Com peça pendente', n.pend, n.pend ? ' alerta' : ''], ['Vencendo o prazo', n.venc, n.venc ? ' alerta' : '']].forEach(([t, v, c]) => { const d = document.createElement('div'); d.className = 'pn-kpi' + c; d.innerHTML = '<div class="pn-kpi-t"></div><div class="pn-kpi-v"></div>'; d.firstChild.textContent = t; d.lastChild.textContent = String(v); kb.appendChild(d); });
+    const tabela = (id, rot, chave, nome) => {
+      const b = $(id), ks = [...new Set(l.map(chave))].sort(); b.innerHTML = '';
+      const row = cs => { const r = document.createElement('div'); r.className = 'o3p-linha'; cs.forEach(c => { const s = document.createElement('span'); s.textContent = c; r.appendChild(s); }); b.appendChild(r); };
+      row([rot, 'Aval.', 'Resolv.', 'Pend.', 'Prazo']);
+      ks.forEach(k => { const x = o3Numeros(l.filter(o => chave(o) === k)); row([nome(k), x.aval, x.resol, x.pend, x.venc]); });
+    };
+    tabela('o3p-pormes', 'Mês', mes, k => k ? fmtMesLongo(k) : '—');
+    tabela('o3p-portec', 'Técnico', tec, k => k);
+    const fb = $('o3p-faltam'), faltam = l.filter(o => osAtiva(o) || o3Conta(o.ordenha360).pendente);
+    fb.innerHTML = '';
+    if (!faltam.length) fb.textContent = 'Nada faltando.';
+    porLinha(faltam, o => produtorPorId(o.produtorId)).forEach(g => {
+      const cab = document.createElement('div'), t = document.createElement('b'); cab.className = 'an-linha-cab'; t.textContent = g.rotulo + ' (' + g.l.length + ')'; cab.appendChild(t);
+      if (podeLancar('visitas') && g.chave !== '~' && g.chave !== '-') { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao primaria'; b.textContent = 'Montar o dia da linha'; b.addEventListener('click', () => abrirMontar(g.chave)); cab.appendChild(b); }
+      fb.appendChild(cab);
+      g.l.forEach(o => fb.appendChild(cartaoOS(o, 'o360')));
+    });
+  }
+  ['o3p-mes', 'o3p-tec'].forEach(id => $(id).addEventListener('change', renderO360));
+  $('mais-o360').addEventListener('click', abrirO360);
+  $('back-o360').addEventListener('click', () => document.querySelector('.tab[data-tab=mais]').click());
+
+  // ---------- Manutenção → Relatório da Aurora (lançar na mão, igual à folha) ----------
+  const FOTO_CTX_O360 = { box: 'o3f-fotos', camera: 'o3f-foto-camera', galeria: 'o3f-foto-galeria', dica: 'o3f-fotos-dica', nome: 'folha', max: 4 };
+  const O360_CAMPOS = [['codigoAurora', 'Código na Aurora', 'text'], ['dataAvaliacao', 'Data da avaliação', 'date'], ['prazo', 'Prazo (se tiver)', 'date'], ['tecnicoAurora', 'Técnico da Aurora', 'text'],
+    ['p.vacasLactacao', 'Vacas em lactação', 'n'], ['p.litrosMes', 'Litros por mês', 'n'], ['p.cpp', 'CPP', 'n'], ['p.ccs', 'CCS', 'n'], ['o.conjuntos', 'Conjuntos', 'n'],
+    ['o.vacuoUnidadeFinal', 'Vácuo da linha (kPa)', 'n'], ['o.vacuoMinimo', 'Vácuo mínimo (kPa)', 'n'], ['o.quedaVacuo', 'Queda de vácuo (kPa)', 'n'], ['o.capBomba', 'Bomba, capacidade (L)', 'n'], ['o.medicaoBomba', 'Bomba, medição (L)', 'n'],
+    ['o.capRegulador', 'Regulador (L)', 'n'], ['o.tempLeiteTermostato', 'Leite no termostato (°C)', 'n'], ['o.tempLeiteTermometro', 'Leite no termômetro (°C)', 'n'], ['o.vazamentosObs', 'Vazamentos (onde)', 'text']];
+  const O360_RAPIDOS = [['Trocar teteiras', 'Teteiras'], ['Trocar mangueiras de leite', 'Mangueira de leite'], ['Trocar mangueiras de vácuo', 'Mangueira de vácuo'], ['Revisão do pulsador', 'Reparo do pulsador'], ['Trocar copo coletor', 'Copo coletor'],
+    ['Conferir a válvula tip top', 'Válvula tip top'], ['Trocar o regulador de vácuo', 'Regulador de vácuo'], ['Medir a bomba de vácuo', '']];
+  var o3f = null;
+  (function () {
+    const box = $('o3f-campos');
+    O360_CAMPOS.forEach(([k, r, t]) => {
+      const d = document.createElement('div'), l = document.createElement('label'), i = document.createElement('input'), id = 'o3f-' + k.replace('.', '-');
+      d.className = 'field'; l.htmlFor = id; l.textContent = r; i.id = id; i.autocomplete = 'off'; i.type = t === 'date' ? 'date' : 'text'; if (t === 'n') { i.inputMode = 'decimal'; i.className = 'mono-input'; }
+      d.append(l, i); box.appendChild(d);
+    });
+    O360_RAPIDOS.forEach(([t, p]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-frase'; b.textContent = t; b.addEventListener('click', () => { if (!o3f) return; if (o3f.itens.some(x => x.texto === t)) return; o3f.itens = o3f.itens.filter(x => x.texto.trim()); o3f.itens.push({ texto: t, quem: 'tecnico', pecas: p ? [p] : [] }); o3fItens(); }); $('o3f-rapidos').appendChild(b); });
+  })();
+  montarPickerProdutor({ inputId: 'o3f-prod-busca', listaId: 'o3f-prod-lista', novo: '+ Cadastrar', get: () => o3f && o3f.pid, set: id => { if (!o3f) return; o3f.pid = id; const p = id && produtorPorId(id); if (p && p.codigoAurora && !$('o3f-codigoAurora').value) $('o3f-codigoAurora').value = p.codigoAurora; } });
+  function abrirO360Form() {
+    if (!podeLancar('visitas')) return;
+    o3f = { pid: null, puls: [{ n: 1 }, { n: 2 }], itens: [] };
+    O360_CAMPOS.forEach(([k]) => { $('o3f-' + k.replace('.', '-')).value = ''; });
+    $('o3f-dataAvaliacao').value = todayISO();
+    $('o3f-dataAvaliacao').max = todayISO();
+    $('o3f-prod-busca').value = ''; $('o3f-alertas').value = '';
+    fotoCtx = FOTO_CTX_O360; iniciarFotosForm(null);
+    o3fPuls(); o3fItens();
+    $('modal-o360-form').hidden = false;
+    $('modal-o360-form').querySelector('.modal-sheet').scrollTop = 0;
+  }
+  function o3fPuls() {
+    const box = $('o3f-puls'); box.innerHTML = '';
+    o3f.puls.forEach((p, i) => {
+      const d = document.createElement('div'); d.className = 'o3f-puls';
+      const tit = document.createElement('b'); tit.textContent = 'Pulsador ' + p.n; d.appendChild(tit);
+      [['vacuo', 'Vácuo'], ['pulsos', 'Pulsos'], ['relacao', 'Relação'], ['limp', 'Limp %']].forEach(([k, r]) => { const l = document.createElement('label'), x = document.createElement('input'); l.textContent = r; x.type = 'text'; x.inputMode = k === 'relacao' ? 'text' : 'decimal'; x.className = 'mono-input'; x.value = p[k] || ''; x.placeholder = k === 'relacao' ? '60:40' : ''; x.setAttribute('aria-label', 'Pulsador ' + p.n + ': ' + r); x.addEventListener('input', () => { p[k] = x.value; }); l.appendChild(x); d.appendChild(l); });
+      const t = document.createElement('button'); t.type = 'button'; t.className = 'bloco-editar'; t.textContent = 'Tirar'; t.setAttribute('aria-label', 'Tirar o pulsador ' + p.n); t.addEventListener('click', () => { o3f.puls.splice(i, 1); o3fPuls(); }); d.appendChild(t);
+      box.appendChild(d);
+    });
+  }
+  function o3fItens() {
+    const box = $('o3f-itens'); box.innerHTML = '';
+    o3f.itens.forEach((it, i) => {
+      const d = document.createElement('div'); d.className = 'o3f-item';
+      const x = document.createElement('input'); x.type = 'text'; x.value = it.texto; x.maxLength = 300; x.placeholder = 'O que precisa arrumar'; x.setAttribute('aria-label', 'Recomendação ' + (i + 1)); x.addEventListener('input', () => { it.texto = x.value; });
+      const s = document.createElement('select'); [['tecnico', 'Técnico'], ['produtor', 'Produtor']].forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); }); s.value = it.quem; s.setAttribute('aria-label', 'Quem faz a recomendação ' + (i + 1)); s.addEventListener('change', () => { it.quem = s.value; });
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'bloco-editar'; b.textContent = 'Tirar'; b.addEventListener('click', () => { o3f.itens.splice(i, 1); o3fItens(); });
+      d.append(x, s, b); box.appendChild(d);
+    });
+    $('o3f-rapidos').querySelectorAll('button').forEach(b => b.classList.toggle('on', o3f.itens.some(x => x.texto === b.textContent)));
+  }
+  $('os-o360').addEventListener('click', abrirO360Form);
+  $('o3f-add-puls').addEventListener('click', () => { o3f.puls.push({ n: Math.max(0, ...o3f.puls.map(p => p.n)) + 1 }); o3fPuls(); });
+  $('o3f-add-item').addEventListener('click', () => { o3f.itens.push({ texto: '', quem: 'tecnico', pecas: [] }); o3fItens(); const l = $('o3f-itens').querySelectorAll('input'); l[l.length - 1].focus(); });
+  $('o3f-cancelar').addEventListener('click', () => { o3f = null; fotoCtx = FOTO_CTX_VISITA; $('modal-o360-form').hidden = true; });
+  $('o3f-salvar').addEventListener('click', async () => {
+    const p = o3f.pid && produtorPorId(o3f.pid);
+    if (!p) { avisar('Escolha o produtor.'); return; }
+    if (fotosPreparando) { avisar('Espere a foto terminar de ser preparada.'); return; }
+    const r = { produtor: p.nome, municipio: p.cidade || '', itens: o3f.itens, alertas: $('o3f-alertas').value.split('\n'), propriedade: {}, ordenha: {} };
+    O360_CAMPOS.forEach(([k, , t]) => { const v = $('o3f-' + k.replace('.', '-')).value.trim(), x = v === '' ? null : t === 'n' ? lerDigitado(v) : v, [g, c] = k.includes('.') ? k.split('.') : [null, k]; (g === 'p' ? r.propriedade : g === 'o' ? r.ordenha : r)[c] = x; });
+    r.ordenha.vazamentos = !!r.ordenha.vazamentosObs;
+    r.ordenha.pulsadores = o3f.puls.filter(x => ['vacuo', 'pulsos', 'relacao', 'limp'].some(k => String(x[k] || '').trim())).map(x => ({ n: x.n, vacuo: lerDigitado(x.vacuo), pulsos: lerDigitado(x.pulsos), relacao: x.relacao, limp: lerDigitado(x.limp) }));
+    const x = o3Ler(r);
+    if (!x.dataAvaliacao) { avisar('Informe a data da avaliação.'); return; }
+    if (!x.tarefas.length && !x.doProdutor.length) { avisar('Ponha pelo menos uma recomendação.'); return; }
+    if (!x.codigo && p.codigoAurora) x.codigo = p.codigoAurora;
+    const b = $('o3f-salvar'); b.disabled = true;
+    if (o3JaTem(x)) { b.disabled = false; avisar('Este relatório já foi importado: mesmo código e mesma data.'); return; }
+    const folhas = gravarFotosDaVisita(p.id, o3Id(x), 'visitaId'), ok = await o3Criar(x, p.id, folhas);
+    b.disabled = false;
+    if (!ok) { avisar('Este relatório já foi importado: mesmo código e mesma data.'); return; }
+    o3f = null; fotoCtx = FOTO_CTX_VISITA;
+    $('modal-o360-form').hidden = true;
+    avisoRapido('OS criada em "Para agendar".');
+  });
+
+  // =====================================================================
   // TELA DO SETOR (modo TV): ./?tv
   // Um notebook ligado num monitor o dia todo, mostrando o que está atrasado e pendente na
   // Manutenção, sem ninguém mexer. Reaproveita painelManut(), osAtrasada(), planoGeral(),
@@ -26186,7 +26719,11 @@
   const tvTec = id => id ? (nomeReal(id) || 'Técnico') : 'sem técnico';
   // técnico antes do motivo: se a linha for comprida, quem se corta é o motivo, nunca o técnico
   // a atividade vai escrita em cada linha da tela (Leite, Aves ou Suínos)
-  const tvDet = o => (ATIV[atividadeDe(o)] || ATIV.leite).nome + ' · ' + tvTec(o.tecnicoId) + ' · ' + tvOque(o);
+  const tvDet = o => (ATIV[atividadeDe(o)] || ATIV.leite).nome + ' · ' + tvTec(o.tecnicoId) + ' · ' + tvOque(o) + (['ruim', 'atencao'].includes(tvPrazoCls(o)) && statusOS(o) !== 'aberta' ? ' · ' + tvPrazoAurora(o) : '');
+  // prazo da Aurora (Ordenha360): amarelo faltando 7 dias, vermelho vencido. A tela só recebe a data.
+  const tvPrazo = o => o.prazoAurora ? o3Prazo({ ...o, ordenha360: o.ordenha360 || {} }) : null;
+  const tvPrazoAurora = o => { const z = tvPrazo(o); return z ? z.txt : ''; };
+  const tvPrazoCls = o => { const z = tvPrazo(o); return z ? (z.cls === 'venc' ? 'ruim' : z.cls === 'breve' ? 'atencao' : 'neutro') : ''; };
   function tvLocal(pid) { const p = produtorPorId(pid); return (p && p.linha) || ''; }
   function tvDiasDesde(ms) { return ms ? -diasAte(isoDeData(new Date(ms))) : null; }
   function tvAbertoHa(ms) {
@@ -26340,7 +26877,7 @@
       tvGrupos(b, sec, tvPorTecnico(d.hojeTodas), o => {
         const st = statusOS(o);
         return tvLinha({ hora: turnoTxt(o), nome: o.produtorNome || 'Produtor', local: tvLocal(o.produtorId), det: tvDet(o), urgente: o.urgencia === 'urgente' && st !== 'concluida',
-          tag: st === 'concluida' ? 'concluída ✓' : st === 'andamento' ? 'em andamento' : 'agendada', tagCls: st === 'concluida' ? 'bom' : st === 'andamento' ? 'andamento' : 'neutro', cls: st === 'concluida' ? 'feita' : '' });
+          tag: st === 'concluida' ? 'concluída ✓' : st === 'andamento' ? 'em andamento' : 'agendada', tagCls: st === 'concluida' ? 'bom' : tvPrazoCls(o) && tvPrazoCls(o) !== 'neutro' ? tvPrazoCls(o) : st === 'andamento' ? 'andamento' : 'neutro', cls: st === 'concluida' ? 'feita' : '' });
       }, g => g.lista.filter(osConcluida).length + ' de ' + g.lista.length + ' feitas');
     }
     return b;
@@ -26348,7 +26885,7 @@
   function tvBlocosPendencias(d) {
     const b = [];
     tvSecaoLista(b, 'Chamados abertos', d.chamados, o => tvLinha({ nome: o.produtorNome || 'Produtor', local: tvLocal(o.produtorId), det: tvDet(o), urgente: o.urgencia === 'urgente',
-      tag: tvAbertoHa(o.criadoEm), tagCls: o.urgencia === 'urgente' ? 'ruim' : 'atencao' }), d.chamados.some(o => o.urgencia === 'urgente') ? 'ruim' : 'atencao');
+      tag: tvPrazoAurora(o) || tvAbertoHa(o.criadoEm), tagCls: tvPrazoCls(o) || (o.urgencia === 'urgente' ? 'ruim' : 'atencao') }), d.chamados.some(o => o.urgencia === 'urgente') ? 'ruim' : 'atencao');
     tvSecaoLista(b, 'Encaminhamentos para a Manutenção', d.encs, e => {
       const venc = prazoVencido(e), dp = e.prazo ? diasAte(e.prazo) : null;
       return tvLinha({ nome: e.produtorNome || 'Produtor', local: tvLocal(e.produtorId), urgente: e.prioridade === 'urgente',
@@ -26385,7 +26922,7 @@
     const quando = tvRotuloDia(d.amanha, d.hoje), longo = quando === 'Amanhã' ? 'Amanhã' : DIAS_LONGO[diaSemanaISO(d.amanha)].replace(/^./, c => c.toUpperCase());
     if (d.osAmanha.length) {
       tvGrupos(b, tvSecao(longo + ' · ' + ddmmISO(d.amanha), d.osAmanha.length), tvPorTecnico(d.osAmanha),
-        o => tvLinha({ hora: turnoTxt(o), nome: o.produtorNome || 'Produtor', local: tvLocal(o.produtorId), det: tvDet(o), urgente: o.urgencia === 'urgente' }),
+        o => tvLinha({ hora: turnoTxt(o), nome: o.produtorNome || 'Produtor', local: tvLocal(o.produtorId), det: tvDet(o), urgente: o.urgencia === 'urgente', ...(['ruim', 'atencao'].includes(tvPrazoCls(o)) ? { tag: 'prazo', tagCls: tvPrazoCls(o) } : {}) }),
         g => plural(g.lista.length, 'visita', 'visitas'));
       // o que separar: peças e quantidades da lista "Levar" e os componentes a trocar, somados por técnico
       const grupos = [];

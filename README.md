@@ -98,6 +98,14 @@ O espaço do banco só diminui de verdade depois de um `vacuum full public.docs;
 - **Mapa**: Leaflet (`lib/leaflet.js`) com o OpenStreetMap. Sem internet mostra a lista por linha. Nada é gravado.
 - **Rota do dia**: ordem pela distância (linha reta × 1,3) ou arrastando; o Google Maps abre até 9 paradas por vez.
 
+## Ordenha360 (Aurora)
+- Administração → Importar Ordenha360: arquivo `tipo: "ordenha360-aurora"`, `versao: 1` (modelo em `tests/ordenha360-aurora-exemplo.json`, inventado).
+  **Os arquivos com produtores de verdade nunca vão para o repositório** (o `.gitignore` barra `ordenha360-aurora-*.json`).
+- Cada relatório vira uma OS corretiva aberta com id fixo (`o360_<código>_<data>`), então não entra duas vezes. Tudo fica em `ordenha360` na OS;
+  `prazoAurora` fica solto para a Tela do setor (no Supabase, rode `supabase/tela-ordenha360.sql`).
+- Limites em vermelho: Limp acima de 5%, queda acima de 2 kPa, pulsos fora de 55 a 65, vácuo do pulsador a mais de 2 kPa da linha.
+- O contato da Aurora fica em `config/aurora`. O relatório de retorno não leva preço, custo nem margem.
+
 ## Backup automático
 A tarefa **Backup semanal do banco** (aba **Actions**) roda todo domingo às 03:20 e guarda por 90 dias a tabela `docs`, sem as fotos.
 O repositório é público, então o arquivo sai cifrado. Cadastre em **Settings → Secrets and variables → Actions → New repository secret**:
