@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.15';
+  const APP_VERSAO = '2026.11.28.16';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -3446,6 +3446,9 @@
     const u = (typeof usuariosLista !== 'undefined' ? usuariosLista : []).find(x => x.id === id);
     return (perfisVendas[id] && perfisVendas[id].name) || (u && u.apelido) || 'Sem nome';
   }
+  // a lista mostra as últimas; "Ver todas" abre o resto
+  const VENDAS_NA_LISTA = 10;
+  var vendasVerTodas = false;
   async function renderResumoVendas() {
     const token = ++vendasRenderToken;
     const ids = [...new Set(vendas.map(v => v.criadoPor).filter(Boolean))];
@@ -3482,9 +3485,17 @@
     const box = $('vendas-lista');
     box.innerHTML = '';
     $('vendas-empty').hidden = lista.length > 0;
-    $('vendas-empty').textContent = vendas.length ? 'Nenhuma venda neste período.' : 'Nenhuma venda registrada ainda. Toque em "+ Registrar venda".';
+    $('vendas-empty').textContent = vendas.length ? 'Nenhuma venda neste período.' : 'Nenhuma venda registrada ainda. Toque em "Venda rápida".';
     $('vendas-rankings').hidden = lista.length === 0;
-    lista.forEach(v => {
+    const mesLista = $('vendas-mes').value;
+    const nomeMes = mesLista ? MESES_NOME[Number(mesLista.slice(5, 7)) - 1] + (mesLista.slice(0, 4) === todayISO().slice(0, 4) ? '' : ' de ' + mesLista.slice(0, 4)) : '';
+    $('vendas-lista-tit').textContent = !mesLista ? 'Últimas vendas' : mesLista === mesAtualISO() ? 'Últimas vendas do mês' : 'Vendas de ' + nomeMes;
+    $('vendas-resumo-tit').textContent = !mesLista ? 'Resumo' : mesLista === mesAtualISO() ? 'Resumo do mês' : 'Resumo de ' + nomeMes;
+    const canceladasN = vendasCanceladas().filter(v => daAtividade(v) && (!mesLista || (v.data || '').startsWith(mesLista))).length;
+    const cortar = !vendasVerTodas && lista.length > VENDAS_NA_LISTA;
+    $('vendas-ver-todas').hidden = !cortar;
+    $('vendas-ver-todas').textContent = 'Ver todas (' + (lista.length + canceladasN) + ')';
+    lista.slice(0, cortar ? VENDAS_NA_LISTA : lista.length).forEach(v => {
       const row = document.createElement('div');
       row.className = 'venda-row';
       row.setAttribute('role', 'button');
@@ -3504,7 +3515,7 @@
       box.appendChild(row);
     });
     const mesFiltro = $('vendas-mes').value, vendFiltro = $('vendas-vendedor').value;
-    vendasCanceladas().filter(v => (!mesFiltro || (v.data || '').startsWith(mesFiltro)) && (!vendFiltro || (vendFiltro === '__sem' ? !v.criadoPor : v.criadoPor === vendFiltro))).forEach(v => {
+    if (!cortar) vendasCanceladas().filter(v => daAtividade(v) && (!mesFiltro || (v.data || '').startsWith(mesFiltro)) && (!vendFiltro || (vendFiltro === '__sem' ? !v.criadoPor : v.criadoPor === vendFiltro))).forEach(v => {
       const row = document.createElement('div');
       row.className = 'venda-row cancelada';
       row.setAttribute('role', 'button');
@@ -3558,8 +3569,8 @@
       box.appendChild(el);
     });
   }
-  $('vendas-mes').addEventListener('change', renderResumoVendas);
-  $('vendas-vendedor').addEventListener('change', renderResumoVendas);
+  ['vendas-mes', 'vendas-vendedor'].forEach(id => $(id).addEventListener('change', () => { vendasVerTodas = false; renderResumoVendas(); }));
+  $('vendas-ver-todas').addEventListener('click', () => { vendasVerTodas = true; renderResumoVendas(); });
 
   // ---- configurações (ICMS, margem padrão, comissão, limites do PMLS) ----
   // O botão "Comissão · Alterar" das vendas, o ⚙️ do banner e o da calculadora abrem esta mesma tela.
@@ -3810,6 +3821,7 @@
   function abrirVendas(op = {}) {
     // pela aba Venda da barra não tem "voltar": a aba já é o começo
     $('back-vendas').hidden = !!op.daAba;
+    vendasVerTodas = false;
     showView('vendas');
     renderResumoVendas(); pintarAbaVendas();
   }
@@ -3857,6 +3869,7 @@
   function abrirVendasDoMes() {
     $('vendas-mes').value = mesAtualISO();
     $('vendas-vendedor').value = '';
+    $('vendas-resumo').open = true;   // veio dos totais do Início
     abrirVendas();
   }
   $('rh-vendido').addEventListener('click', abrirVendasDoMes);
@@ -3871,7 +3884,6 @@
   $('back-vendas').addEventListener('click', () => { if (podeVerSetor('comercial')) abrirSetor('comercial'); else showView('home'); });
 
   $('nav-vendas').addEventListener('click', abrirVendas);
-  $('btn-nova-venda').addEventListener('click', () => abrirFormVenda(null, { voltarPara: 'vendas' }));
 
   // ---------- install prompt ----------
   let deferredPrompt = null;
@@ -14861,10 +14873,9 @@
       box.appendChild(row);
     });
     $('orc-vazio').hidden = lista.length > 0;
-    $('orc-vazio').textContent = todos.length ? 'Nenhum orçamento nesse filtro.' : 'Nenhum orçamento ainda. Toque em "+ Novo orçamento" ou monte um no Configurador.';
+    $('orc-vazio').textContent = todos.length ? 'Nenhum orçamento nesse filtro.' : 'Nenhum orçamento ainda. Toque em "Orçamento" ou monte um no Configurador.';
   }
   $('orc-aviso').addEventListener('click', () => { orcFiltro = 'vencendo'; renderOrcamentos(); });
-  $('btn-novo-orc').addEventListener('click', () => abrirFormOrcamento(null, { voltarPara: 'orcamentos' }));
 
   // ---------- formulário (o mesmo da venda, em modo orçamento) ----------
   function pintarModoForm() {
@@ -20503,8 +20514,7 @@
     medias: 'Médias de leite', pmls: 'Mais Leite Saudável'
   };
   const ACAO_TELA = {
-    ordens: { alvo: 'os-nova', rotulo: 'Nova OS' }, encaminhamentos: { alvo: 'enc-novo', rotulo: 'Novo encaminhamento' },
-    vendas: { alvo: 'btn-nova-venda', rotulo: 'Registrar venda' }
+    ordens: { alvo: 'os-nova', rotulo: 'Nova OS' }, encaminhamentos: { alvo: 'enc-novo', rotulo: 'Novo encaminhamento' }
   };
   let topoVoltarAlvo = null, topoAcaoAlvo = null;
   const visivel = el => !!el && !el.hidden && !el.closest('[hidden]') && getComputedStyle(el).display !== 'none';
@@ -20790,7 +20800,7 @@
     'pv-ficha-vazio': ['calendar-check'], 'mp-empty': ['milk', 'produtor-leite-calc', 'Calcular média'], 'coleta-empty': ['flask-conical', 'add-coleta-btn', 'Registrar coleta'],
     'atend-empty': ['stethoscope', 'vet-novo-atend', 'Novo atendimento'], 'san-empty': ['syringe', 'vet-nova-sanidade', 'Registrar vacinação'],
     'repro-empty': ['baby', 'vet-nova-ia', 'Registrar inseminação'], 'lotes-vazio': ['wheat', 'add-lote-btn', 'Novo lote'],
-    'nutri-empty': ['wheat', 'add-nutri-btn', 'Registrar avaliação'], 'dietas-vazio': ['chart-line'], 'vendas-empty': ['shopping-bag', 'btn-nova-venda', 'Registrar venda'],
+    'nutri-empty': ['wheat', 'add-nutri-btn', 'Registrar avaliação'], 'dietas-vazio': ['chart-line'], 'vendas-empty': ['shopping-bag'],
     'medias-empty': ['milk', 'fab-add-produtor', 'Novo produtor'], 'pmls-empty': ['badge-check', 'fab-add-produtor', 'Novo produtor']
   };
   Object.entries(VAZIOS).forEach(([id, [ic, alvo, rot]]) => {

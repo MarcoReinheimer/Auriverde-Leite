@@ -1649,7 +1649,6 @@
   #ct-info { margin: -4px 0 8px; }
   /* orçamentos: abas, situação e ações */
   .vendas-seg { margin-bottom: 14px; }
-  #btn-novo-orc { margin-bottom: 12px; }
   /* Administração: tabelas de preço */
   .tp-lista { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
   .tp-card { border: 1px solid var(--line); border-radius: var(--raio-p); padding: 10px 12px; background: var(--bg); }
@@ -3868,3 +3867,25 @@
   .os-mais-sub { flex: 1; font-size: 13px; color: var(--ink-soft); }
   .os-mais .os-sec { margin: 0; padding: 0; border: none; border-radius: 0; background: none; }
   .os-form .modal-actions .btn-primary[hidden] { display: none; }
+  /* Venda: o resumo do mês fica fechado, embaixo da lista */
+  .vendas-resumo { margin-top: 12px; }
+  .vendas-resumo .filtros-vendas { margin: 4px 0 12px; }
+  .vendas-resumo .config-comissao { margin-bottom: 0; }
+  /* notebook (1200px ou mais): Início em duas colunas. Esquerda: Hoje e Atrasadas; direita: Anotar e Para agendar.
+     As linhas têm número fixo para o que estiver escondido não puxar o resto para cima. */
+  @media (min-width: 1200px) {
+    body.foco-manut #view-home:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; column-gap: 16px; align-items: start; }
+    body.foco-manut #view-home > * { grid-column: 1 / -1; min-width: 0; }
+    body.foco-manut #view-home > #ativ-bar-home { grid-row: 1; }
+    body.foco-manut #view-home > #ini-kpis { grid-row: 2; }
+    body.foco-manut #view-home > #ini-atalhos { grid-row: 5; }
+    body.foco-manut #view-home > #home-manut { grid-column: 1; grid-row: 3 / span 2; columns: auto; }
+    body.foco-manut #view-home > #an-lista-card { grid-column: 2; grid-row: 3; }
+    body.foco-manut #view-home > #an-card { grid-column: 2; grid-row: 4; }
+    body.foco-manut #view-home > #home-manut-resto { grid-row: 6; }
+    body.foco-manut #view-home > #resumo-home-titulo { grid-row: 7; }
+    body.foco-manut #view-home > #resumo-home { grid-row: 8; }
+    body.foco-manut #view-home > #home-carencias { grid-row: 9; }
+    body.foco-manut #view-home > #setores-home-titulo { grid-row: 10; }
+    body.foco-manut #view-home > #setores-home { grid-row: 11; }
+  }
