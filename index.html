@@ -160,6 +160,13 @@
         <div class="leite-ficha-sub" id="adm-pecas-vazio" hidden>Nenhuma peça com essa busca.</div>
       </details>
 
+      <details class="card adm-dobra" id="adm-sec-kits">
+        <summary><span class="adm-tit">Kits de peças</span><span class="adm-resumo">Várias peças de uma vez na OS, na venda e no orçamento</span></summary>
+        <button type="button" class="bloco-editar adm-acao" id="adm-kit-novo">+ Kit</button>
+        <div class="campo-dica" style="margin-top:0">O kit não guarda preço: cada peça entra com o preço de hoje. Nos exemplos, toque e escolha qual peça do catálogo é cada uma.</div>
+        <div id="adm-kits"></div>
+      </details>
+
       <details class="card adm-dobra" id="adm-prev-card">
         <summary><span class="adm-tit">Plano preventivo</span><span class="adm-resumo">Vida útil dos componentes</span></summary>
         <button type="button" class="bloco-editar adm-acao" id="adm-prev-novo">+ Componente</button>
@@ -1365,7 +1372,7 @@
 
     <div class="section-label" id="venda-itens-rot">Itens vendidos</div>
     <div id="venda-itens"></div>
-    <button type="button" class="btn-secondary" id="venda-add-item" style="width:100%; margin-bottom:16px;">+ Adicionar item</button>
+    <div class="kit-linha" style="margin-bottom:16px"><button type="button" class="btn-secondary" id="venda-add-item">+ Adicionar item</button><button type="button" class="btn-secondary" id="venda-kit">Kit</button></div>
 
     <div class="card">
       <div class="field so-venda">
@@ -2951,7 +2958,7 @@
     <div class="os-sec" id="os-sec-chamado">
       <div class="os-sec-tit">Chamado</div>
       <div class="field">
-        <label for="os-motivo">Motivo / o que o produtor relatou</label>
+        <div class="os-rot-mic"><label for="os-motivo">Motivo / o que o produtor relatou</label><button type="button" class="os-mic" id="os-mic-motivo" hidden aria-label="Falar o motivo" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></button></div>
         <textarea id="os-motivo" placeholder="Ex.: ordenhadeira perdendo vácuo, resfriador não gela…"></textarea>
       </div>
       <div class="rate-row">
@@ -3000,12 +3007,12 @@
       <div class="os-sec">
         <div class="os-sec-tit">Defeito e serviço</div>
         <div class="field">
-          <label for="os-defeito">Defeito encontrado</label>
+          <div class="os-rot-mic"><label for="os-defeito">Defeito encontrado</label><button type="button" class="os-mic" id="os-mic-defeito" hidden aria-label="Falar o defeito" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></button></div>
           <textarea id="os-defeito" placeholder="O que estava errado"></textarea>
           <div class="os-frases" id="os-frases-defeito" role="group" aria-label="Frases prontas do defeito"></div>
         </div>
         <div class="field">
-          <label for="visita-desc" id="visita-desc-label">Serviço feito</label>
+          <div class="os-rot-mic"><label for="visita-desc" id="visita-desc-label">Serviço feito</label><button type="button" class="os-mic" id="os-mic-servico" hidden aria-label="Falar o serviço feito" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></button></div>
           <textarea id="visita-desc" placeholder="Descreva o serviço..."></textarea>
           <div class="os-frases" id="os-frases-servico" role="group" aria-label="Frases prontas do serviço"></div>
         </div>
@@ -3172,7 +3179,7 @@
         <div class="field">
           <label>Peças usadas</label>
           <div id="os-pecas-lista"></div>
-          <button type="button" class="os-add-linha" id="os-add-peca">+ Adicionar peça</button>
+          <div class="kit-linha"><button type="button" class="os-add-linha" id="os-add-peca">+ Adicionar peça</button><button type="button" class="os-add-linha" id="os-add-kit">Kit</button></div>
         </div>
         <div class="rate-row">
           <div class="field">
@@ -3227,6 +3234,8 @@
           <div class="field"><label for="os-km">Km rodados</label><input type="text" inputmode="decimal" id="os-km" class="mono-input" placeholder="0"></div>
         </div>
         <div class="campo-dica os-tempo" id="os-tempo"></div>
+        <label class="cp-salvar" id="os-km-campo"><input type="checkbox" id="os-km-gps"> Calcular o km pelo GPS</label>
+        <div class="campo-dica" id="os-km-dica" aria-live="polite" style="margin-top:-6px"></div>
         <div id="os-slot-agenda"></div>
       </details>
     </div>
@@ -3259,6 +3268,32 @@
     <div class="campo-dica" id="ct-info" hidden></div>
     <div id="ct-lista" class="pe-lista"></div>
     <div class="modal-actions"><button type="button" class="btn-secondary" id="ct-fechar">Fechar</button></div>
+  </div>
+</div>
+
+<!-- MODAL: escolher um kit de peças -->
+<div class="modal-backdrop" id="modal-kit" hidden>
+  <div class="modal-sheet">
+    <h2>Kits de peças</h2>
+    <div class="leite-ficha-sub" id="kt-sub" style="margin:-8px 0 12px"></div>
+    <div id="kt-lista" class="pe-lista"></div>
+    <div class="leite-ficha-sub" id="kt-vazio" hidden>Nenhum kit para esta atividade. O Administrador cadastra em Administração → Kits de peças.</div>
+    <div class="modal-actions"><button type="button" class="btn-secondary" id="kt-fechar">Fechar</button></div>
+  </div>
+</div>
+
+<!-- MODAL: cadastro do kit (Administração) -->
+<div class="modal-backdrop" id="modal-kit-ed" hidden>
+  <div class="modal-sheet">
+    <h2 id="ke-titulo">Novo kit</h2>
+    <div class="field"><label for="ke-nome">Nome do kit</label><input type="text" id="ke-nome" maxlength="60" autocomplete="off" placeholder="Ex.: Troca de teteiras"></div>
+    <div class="field"><label>Atividade</label><div class="ativ-bar-form" id="ke-ativ" role="group" aria-label="Atividade do kit"></div></div>
+    <div class="field"><label>Peças e quantidades</label><div class="lv-editor" id="ke-itens"></div></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" id="ke-cancelar">Cancelar</button>
+      <button type="button" class="btn-primary" id="ke-salvar">Salvar</button>
+    </div>
+    <button type="button" class="delete-btn" id="ke-excluir" hidden>Excluir kit</button>
   </div>
 </div>
 
@@ -3569,7 +3604,7 @@
     <div class="field"><label>Atividade</label><div class="ativ-bar-form" id="vr-ativ" role="group" aria-label="Atividade da venda"></div></div>
     <div id="vr-itens"></div>
     <div class="leite-ficha-sub vr-vazio" id="vr-vazio">Nenhum produto ainda.</div>
-    <button type="button" class="btn-secondary vr-add" id="vr-add">+ Produto</button>
+    <div class="kit-linha"><button type="button" class="btn-secondary vr-add" id="vr-add">+ Produto</button><button type="button" class="btn-secondary vr-add" id="vr-kit">Kit</button></div>
     <div class="vr-total"><span>Total</span><strong id="vr-total">R$ 0,00</strong></div>
     <div class="campo-dica" data-mc='À vista e data de hoje. Para mudar pagamento, observação ou preço, toque em "Mais opções".'>À vista, comissão padrão e data de hoje. Para mudar pagamento, observação, comissão ou preço, toque em "Mais opções".</div>
     <div class="modal-actions vr-acoes">

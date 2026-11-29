@@ -862,6 +862,7 @@
     iniciarPermissaoConfig();
     iniciarRota();
     setTimeout(guardarTabelasNoAparelho, 4000);
+    setTimeout(pontoDePartida, 3000);
   }
 
   // ================= configurações compartilhadas =================
@@ -876,6 +877,7 @@
     try { aplicarConfigPrev(docs.find(d => d.id === 'preventiva')); } catch (e) {}
     try { aplicarTiposPeca(docs.find(d => d.id === 'tiposPeca')); } catch (e) {}
     try { aplicarEquipVenda(docs.find(d => d.id === 'equipVenda')); } catch (e) {}
+    try { aplicarKits(docs.find(d => d.id === 'kitsPecas')); } catch (e) {}
     try { const ea = docs.find(d => d.id === 'equipAntigos'); equipAntigosFeitos = (ea && ea.feitos) || {}; } catch (e) {}
     const antigo = docs.find(d => d.id === 'vendas') || {};   // versão anterior guardava só a comissão aqui
     const geral = docs.find(d => d.id === 'geral') || {};
@@ -10871,6 +10873,7 @@
     $('visita-concluir').hidden = !podeConcluir;
     $('visita-save').className = podeConcluir ? 'btn-secondary' : 'btn-primary';
     pintarFrasesOS();
+    if (exec) calcularKm();
     renderVisitaCatToggle();
     renderProximaPreview();
   }
@@ -11068,21 +11071,18 @@
   // "+ Adicionar peça": o catálogo único, com as sugestões do checklist e a marca da ordenhadeira do produtor
   function abrirCatalogoOS() {
     const eq = (equipPid === currentProdutorId ? equipamentos : []).find(e => e.tipo === 'ordenhadeira' && String(e.marca || '').trim());
-    abrirCatalogo({ onde: 'os', atividade: atividadeDaCategoria(novaVisitaCategoria), checklist: novaVisitaCategoria === 'ordenha' ? readRevisaoItens() : null, marcaEquip: eq ? eq.marca : '', aoEscolher: x => {
-      if (x.avulsa) {
-        osPecas.push({ pecaId: null, catId: null, codigo: '', descricao: x.texto || '', unidade: 'un', marcaId: '', marcaNome: '', categoria: categoriaPorPalavra(x.texto), origem: 'dentro',
-          aliquota: aliquotaDaOrigem('dentro'), qtd: 1, custoUnit: 0, margem: Number(config.margemPadrao), precoUnit: 0, precoManual: false, valor: 0, valorManual: false, avulsa: true, tipoItem: 'produto' });
-        renderPecasOS();
-        return;
-      }
-      const ja = osPecas.find(p => !p.avulsa && ((p.catId && p.catId === x.id) || (x.pecaId && p.pecaId === x.pecaId)));
-      if (ja) { ja.qtd = (Number(ja.qtd) || 0) + 1; if (!ja.valorManual) ja.valor = r2(ja.qtd * (Number(ja.precoUnit) || 0)); }
-      else {
-        const it = itemDoCatalogo(x);
-        osPecas.push({ ...it, descricao: x.descricao || '', qtd: 1, valor: it.precoUnit, valorManual: false });
-      }
-      renderPecasOS();
-    } });
+    abrirCatalogo({ onde: 'os', atividade: atividadeDaCategoria(novaVisitaCategoria), checklist: novaVisitaCategoria === 'ordenha' ? readRevisaoItens() : null, marcaEquip: eq ? eq.marca : '', aoEscolher: x => { porPecaNaOS(x, 1); renderPecasOS(); } });
+  }
+  function porPecaNaOS(x, qtd) {
+    if (x.avulsa) {
+      osPecas.push({ pecaId: null, catId: null, codigo: '', descricao: x.texto || '', unidade: 'un', marcaId: '', marcaNome: '', categoria: categoriaPorPalavra(x.texto), origem: 'dentro',
+        aliquota: aliquotaDaOrigem('dentro'), qtd, custoUnit: 0, margem: Number(config.margemPadrao), precoUnit: 0, precoManual: false, valor: 0, valorManual: false, avulsa: true, tipoItem: 'produto' });
+      return;
+    }
+    const ja = osPecas.find(p => !p.avulsa && ((p.catId && p.catId === x.id) || (x.pecaId && p.pecaId === x.pecaId)));
+    if (ja) { ja.qtd = r3((Number(ja.qtd) || 0) + qtd); if (!ja.valorManual) ja.valor = r2(ja.qtd * (Number(ja.precoUnit) || 0)); return; }
+    const it = itemDoCatalogo(x);
+    osPecas.push({ ...it, descricao: x.descricao || '', qtd, valor: r2(qtd * it.precoUnit), valorManual: false });
   }
   $('os-add-peca').addEventListener('click', abrirCatalogoOS);
 
@@ -12040,6 +12040,75 @@
   $('visita-data').addEventListener('input', renderProximaPreview);
   $('visita-data').addEventListener('change', renderProximaPreview);
 
+  // ---------- km pelo GPS (só se o técnico ligar; fica neste aparelho) ----------
+  // Distância em linha reta × 1,3, do ponto anterior do dia até o produtor (o local do cadastro ou, sem ele, onde o aparelho está).
+  const KM_GPS_KEY = 'auriverde_km_gps', KM_DIA_KEY = DEMO_ATIVO ? 'auriverde_demo_km_dia' : 'auriverde_km_dia', KM_FATOR = 1.3;
+  var kmCtx = null;
+  const kmLigado = () => lerLS(KM_GPS_KEY, false) === true && !!navigator.geolocation;
+  function distKm(a, b) {
+    const r = g => g * Math.PI / 180, dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function pontosDoDia() { const d = lerLS(KM_DIA_KEY, null); return d && d.data === todayISO() && Array.isArray(d.pontos) ? d.pontos : []; }
+  function ondeEstou() {
+    return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), rej, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
+  }
+  function prepararKm(existing) {
+    const st = existing ? statusOS(existing) : '';
+    kmCtx = { osId: existing ? existing.id : null, pid: currentProdutorId, deHoje: st !== 'andamento' || !existing.data || existing.data === todayISO(),
+      feito: false, destino: null, valor: existing && existing.kmAproximado ? Number(existing.km) : null, concluida: st === 'concluida' };
+    $('os-km-campo').hidden = !navigator.geolocation;
+    $('os-km-gps').checked = kmLigado();
+    $('os-km-dica').textContent = existing && existing.kmAproximado ? 'Aproximado, pelo GPS. Pode corrigir.' : '';
+  }
+  async function calcularKm() {
+    const c = kmCtx;
+    if (!c || c.feito || c.concluida || !c.deHoje || !kmLigado()) return;
+    c.feito = true;
+    const p = produtorPorId(c.pid);
+    const noCadastro = p && p.lat != null && p.lng != null ? { lat: Number(p.lat), lng: Number(p.lng) } : null;
+    if (!noCadastro) $('os-km-dica').textContent = 'Procurando o sinal do GPS…';
+    try { c.destino = noCadastro || await ondeEstou(); }
+    catch (e) { if (kmCtx === c) $('os-km-dica').textContent = 'Sem GPS agora: digite o km, se quiser.'; return; }
+    if (kmCtx !== c) return;
+    if ($('os-km').value.trim() !== '') return;   // o técnico já digitou (ou já estava calculado)
+    const antes = pontosDoDia().filter(x => !c.osId || x.osId !== c.osId), ult = antes[antes.length - 1];
+    if (!ult) { $('os-km-dica').textContent = 'Primeiro ponto do dia: o km começa a contar daqui. Digite o km, se quiser.'; return; }
+    const km = Math.round(distKm(ult, c.destino) * KM_FATOR * 10) / 10;
+    c.valor = km;
+    $('os-km').value = numTxt(km);
+    $('os-km-dica').textContent = 'Aproximado: linha reta × 1,3' + (ult.nome ? ', desde ' + ult.nome : '') + '. Confira e corrija, se precisar.';
+  }
+  function kmEstaAproximado() { return !!(kmCtx && kmCtx.valor != null && $('os-km').value.trim() !== '' && Math.abs(parseNum($('os-km').value) - kmCtx.valor) < 0.001); }
+  function guardarPontoDoDia(osId, pid) {
+    if (!kmCtx || !kmCtx.destino || !kmLigado()) return;
+    const l = pontosDoDia();
+    if (l.some(x => x.osId === osId)) return;
+    const p = produtorPorId(pid);
+    l.push({ ...kmCtx.destino, nome: (p && p.nome) || '', osId, em: Date.now() });
+    gravarLS(KM_DIA_KEY, { data: todayISO(), pontos: l });
+  }
+  // com o km ligado, onde o app abriu pela primeira vez no dia é o ponto de partida
+  async function pontoDePartida() {
+    if (!kmLigado() || pontosDoDia().length || MODO_TV) return;
+    try { const o = await ondeEstou(); if (!pontosDoDia().length) gravarLS(KM_DIA_KEY, { data: todayISO(), pontos: [{ ...o, nome: 'a saída do dia', osId: null, em: Date.now() }] }); } catch (e) {}
+  }
+  $('os-km').addEventListener('input', () => { if (kmCtx && kmCtx.valor != null) $('os-km-dica').textContent = kmEstaAproximado() ? 'Aproximado, pelo GPS.' : ''; });
+  $('os-km-gps').addEventListener('change', async () => {
+    if (!$('os-km-gps').checked) { gravarLS(KM_GPS_KEY, false); $('os-km-dica').textContent = ''; return; }
+    $('os-km-dica').textContent = 'Procurando o sinal do GPS…';
+    try { await ondeEstou(); }
+    catch (e) {
+      $('os-km-gps').checked = false;
+      $('os-km-dica').textContent = e && e.code === 1 ? 'O GPS foi bloqueado. Libere a localização para o app e tente de novo.' : 'Não deu para pegar a localização agora. Tente de novo.';
+      return;
+    }
+    gravarLS(KM_GPS_KEY, true);
+    $('os-km-dica').textContent = '';
+    calcularKm();
+  });
+
   // opts: { status, tipo, categoria, equipamentoId, motivo, urgencia, agendadaPara }
   function openVisitaModal(existing, opts = {}) {
     if (!currentProdutorId) return;
@@ -12069,10 +12138,11 @@
     pintarEditorLevar($('os-levar'), osLevar);
     // data do serviço: a que já foi lançada, ou hoje (OS que ainda não começou)
     $('visita-data').value = existing && existing.data && ['andamento', 'concluida'].includes(statusOS(existing)) ? existing.data : todayISO();
-    $('os-hora-ini').value = existing ? (existing.horaInicio || '') : '';
+    $('os-hora-ini').value = existing ? (existing.horaInicio || '') : (osStatus === 'andamento' ? horaAgora() : '');   // aberta "Agora": o início é agora
     $('os-hora-fim').value = existing ? (existing.horaFim || '') : '';
     pintarTempo();
     $('os-km').value = existing && temValor(existing.km) ? numTxt(existing.km) : '';
+    prepararKm(existing);
     osEquipSel = existing ? (existing.equipamentos || []).slice() : (opts.equipamentoId ? [opts.equipamentoId] : []);
     renderOSEquipChips();
     $('os-defeito').value = existing ? (existing.defeito || '') : '';
@@ -12218,6 +12288,7 @@
       canceladaMotivo: st === 'cancelada' ? $('os-cancel-motivo').value.trim() : ''
     };
     payload.duracaoMin = duracaoMin(payload.horaInicio, payload.horaFim);
+    if (exec) { const aprox = kmEstaAproximado(); if (aprox || (osBase && osBase.kmAproximado)) payload.kmAproximado = aprox; guardarPontoDoDia(vid, pid); }
     { const lvr = limparLevar(osLevar); if (lvr.length || (osBase && osBase.levar)) payload.levar = lvr; }
     Object.assign(payload, extrasOS.campos);
     payload.revisao = marcouItens ? { itens, proximaRevisao: addMonthsISO(dataServico, MESES_ATE_REVISAO), responsavelTecnico: $('revisao-responsavel').value.trim() } : null;
@@ -13540,30 +13611,36 @@
     } catch (e) { avisoRapido('Não deu para ler o que foi copiado. Toque e segure no campo e escolha "Colar".'); }
   });
   // microfone: só quando o navegador reconhece voz (senão, o microfone do teclado do celular resolve)
-  (function () {
+  var micLigado = null;   // um por vez no app
+  function ligarMicrofone(b, campo, depois) {
     const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const b = $('an-mic');
-    if (!Rec) { b.hidden = true; return; }
-    b.hidden = false;
+    b.hidden = !Rec;
+    if (!Rec) return;
     let rec = null;
     b.addEventListener('click', () => {
       if (rec) { try { rec.stop(); } catch (e) {} return; }
+      if (micLigado) { try { micLigado.stop(); } catch (e) {} }
       try { rec = new Rec(); } catch (e) { rec = null; avisoRapido('O reconhecimento de voz não está disponível.'); return; }
+      const este = micLigado = rec;
       rec.lang = 'pt-BR'; rec.interimResults = false; rec.maxAlternatives = 1;
       b.classList.add('on'); b.setAttribute('aria-pressed', 'true');
       rec.onresult = e => {
         const t = Array.from(e.results).map(x => x[0] && x[0].transcript).filter(Boolean).join(' ').trim();
         if (!t) return;
-        const atual = $('an-texto').value.trim();
-        $('an-texto').value = atual ? atual + ' ' + t : t;
-        anAjustarAltura();
-        anInterpretar();
+        const atual = campo.value.trim();
+        campo.value = atual ? atual + ' ' + t : t;
+        campo.dispatchEvent(new Event('input', { bubbles: true }));
+        if (depois) depois();
       };
       rec.onerror = e => { if (e && e.error === 'not-allowed') avisoRapido('Libere o microfone para este app nas configurações do navegador.'); };
-      rec.onend = () => { rec = null; b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); };
-      try { rec.start(); } catch (e) { rec = null; b.classList.remove('on'); }
+      rec.onend = () => { rec = null; if (micLigado === este) micLigado = null; b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); };
+      try { rec.start(); } catch (e) { rec = null; micLigado = null; b.classList.remove('on'); }
     });
-  })();
+  }
+  ligarMicrofone($('an-mic'), $('an-texto'), () => { anAjustarAltura(); anInterpretar(); });
+  [['os-mic-motivo', 'os-motivo'], ['os-mic-defeito', 'os-defeito'], ['os-mic-servico', 'visita-desc']].forEach(([b, c]) => ligarMicrofone($(b), $(c)));
+  // fechou a OS: o microfone para
+  new MutationObserver(() => { if ($('modal-visita').hidden && micLigado) { try { micLigado.stop(); } catch (e) {} } }).observe($('modal-visita'), { attributes: true, attributeFilter: ['hidden'] });
 
   // ---------- lista "Para agendar" ----------
   // "Para agendar": chamados sem data + anotações. No Início, só os 3 mais urgentes; "Ver todos" mostra o resto
@@ -14180,18 +14257,16 @@
     $('vr-vazio').hidden = vr.itens.length > 0;
     $('vr-total').textContent = fmt(r2(vr.itens.reduce((s, i) => s + vrSubtotal(i), 0)));
   }
-  $('vr-add').addEventListener('click', () => abrirCatalogo({ onde: 'rapida', titulo: 'Adicionar produto', aoEscolher: x => {
-    if (!vr) return;
+  $('vr-add').addEventListener('click', () => abrirCatalogo({ onde: 'rapida', titulo: 'Adicionar produto', aoEscolher: x => { if (!vr) return; porItemNaVendaRapida(x, 1); pintarVendaRapida(); } }));
+  function porItemNaVendaRapida(x, qtd) {
     if (x.avulsa) {
-      vr.itens.push({ ...novoItem(), produto: (x.texto || '').trim(), categoria: categoriaPorPalavra(x.texto), quantidade: 1, precoUnit: 0, precoManual: true, tipoItem: 'produto', avulsaRapida: true });
-      pintarVendaRapida();
+      vr.itens.push({ ...novoItem(), produto: (x.texto || '').trim(), categoria: categoriaPorPalavra(x.texto), quantidade: qtd, precoUnit: 0, precoManual: true, tipoItem: 'produto', avulsaRapida: true });
       return;
     }
     const ja = vr.itens.find(i => !i.avulsaRapida && ((i.catId && i.catId === x.id) || (x.pecaId && i.pecaId === x.pecaId)));
-    if (ja) ja.quantidade = r3((Number(ja.quantidade) || 0) + 1);
-    else vr.itens.push(comoEquipSeFor(itemDoCatalogo(x), x, vr.ativ ? vr.ativ.get() : atividadeAtual));
-    pintarVendaRapida();
-  } }));
+    if (ja) { ja.quantidade = r3((Number(ja.quantidade) || 0) + qtd); return; }
+    vr.itens.push(comoEquipSeFor({ ...itemDoCatalogo(x), quantidade: qtd }, x, vr.ativ ? vr.ativ.get() : atividadeAtual));
+  }
   // a venda no formato de sempre: à vista, comissão padrão e data de hoje
   function registroVendaRapida(pid, itens, origem, extra = {}) {
     const p = produtorPorId(pid);
@@ -16292,6 +16367,7 @@
 
   // ---------- Administração → Tabelas de preço → Tipos de peça ----------
   function renderTiposAdmin() {
+    renderKitsAdmin();
     const box = $('adm-tipos');
     if (!box) return;
     const regras = regrasTipoDoc ? regrasTipoDoc.regras : REGRAS_TIPO_PADRAO;
@@ -16466,6 +16542,155 @@
     return catCache.itens.filter(x => x.categoria === 'ordenha' && palavras.some(p => x.busca.includes(p)))
       .sort((a, b) => daMarca(a) - daMarca(b) || a.descricao.localeCompare(b.descricao, 'pt-BR')).slice(0, 12);
   }
+
+  // =====================================================================
+  // KITS DE PEÇAS: várias peças lançadas de uma vez na OS, na Venda rápida e no orçamento.
+  // Ficam em config/kitsPecas { kits: [{ id, nome, atividade, itens: [{ catId, pecaId, codigo, descricao, unidade, qtd }] }] }, que só o
+  // Administrador grava. O kit não guarda preço: cada peça entra com o preço de hoje. Os exemplos têm só o nome da peça (o Administrador
+  // escolhe qual é no catálogo); peça que o catálogo não acha entra avulsa, sem preço, para conferir.
+  // =====================================================================
+  const KITS_PADRAO = [
+    { id: 'ex-revisao', nome: 'Revisão de ordenha', atividade: 'leite', itens: [['Teteira', 16], ['Mangueira curta de pulsação', 16], ['Reparo do pulsador', 4], ['Filtro de leite', 1], ['Óleo para bomba de vácuo', 1]] },
+    { id: 'ex-teteiras', nome: 'Troca de teteiras', atividade: 'leite', itens: [['Teteira', 16], ['Mangueira curta de leite', 16]] },
+    { id: 'ex-pulsador', nome: 'Reparo de pulsador', atividade: 'leite', itens: [['Reparo do pulsador', 1], ['Membrana do pulsador', 2]] }
+  ].map(k => ({ ...k, itens: k.itens.map(([descricao, qtd]) => ({ catId: null, pecaId: null, codigo: '', descricao, unidade: 'un', qtd })) }));
+  var kits = clonar(KITS_PADRAO), kitsDoBanco = false, kitEd = null;
+  function aplicarKits(doc) {
+    if (DEMO_ATIVO && kitsDoBanco === 'demo') return;   // na demonstração, o que foi mudado vale até fechar o app
+    kitsDoBanco = !!(doc && Array.isArray(doc.kits));
+    kits = kitsDoBanco ? clonar(doc.kits) : clonar(KITS_PADRAO);
+    if (!$('view-admin').hidden) renderKitsAdmin();
+  }
+  async function gravarKits(lista) {
+    kits = lista;
+    if (DEMO_ATIVO) { kitsDoBanco = 'demo'; renderKitsAdmin(); avisoRapido('Kit salvo (só na demonstração).'); return true; }
+    const r = await gravar('set', 'config/kitsPecas', { kits: lista, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
+    renderKitsAdmin();
+    if (r && r.recusado) { avisar('Só o Administrador muda os kits.'); return false; }
+    registrarAtividade('editou', 'configuracoes', '', 'Kits de peças');
+    avisoRapido('Kit salvo.');
+    return true;
+  }
+  const itemDoKit = i => catDoLancado(i.catId, i.pecaId, i.descricao);
+  // janela "Kit": escolhe e lança tudo; por(x, qtd) põe cada peça no lugar certo
+  async function abrirKits(atividade, por, depois) {
+    const box = $('kt-lista');
+    $('kt-sub').textContent = (ATIV[atividade] || ATIV.leite).nome;
+    box.innerHTML = '';
+    const lista = kits.filter(k => (k.atividade || 'leite') === atividade && (k.itens || []).length);
+    lista.forEach(k => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'pe-item';
+      b.innerHTML = '<span class="pe-item-txt"><span class="pe-item-desc"></span><span class="pe-item-cod"></span></span>';
+      b.querySelector('.pe-item-desc').textContent = k.nome;
+      b.querySelector('.pe-item-cod').textContent = k.itens.map(i => qtdTxt(i.qtd) + ' ' + i.descricao).join(', ');
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        await carregarCatalogo();
+        $('modal-kit').hidden = true;
+        let fora = 0, semPreco = 0;
+        k.itens.forEach(i => {
+          const x = itemDoKit(i), q = Number(i.qtd) > 0 ? Number(i.qtd) : 1;
+          if (!x) fora++; else if (x.semPreco) semPreco++;
+          por(x || { avulsa: true, texto: i.descricao }, q);
+        });
+        depois();
+        avisoRapido('Kit "' + k.nome + '": ' + plural(k.itens.length, 'peça lançada', 'peças lançadas') + '. Confira as quantidades.');
+        if (fora || semPreco) avisar([fora ? plural(fora, 'peça não está ligada', 'peças não estão ligadas') + ' ao catálogo: entrou só o nome, sem preço.' : '',
+          semPreco ? plural(semPreco, 'peça está', 'peças estão') + ' com o preço a definir.' : '', 'Confira antes de salvar.'].filter(Boolean).join(' '));
+      });
+      box.appendChild(b);
+    });
+    $('kt-vazio').hidden = lista.length > 0;
+    $('modal-kit').hidden = false;
+  }
+  $('kt-fechar').addEventListener('click', () => { $('modal-kit').hidden = true; });
+  $('os-add-kit').addEventListener('click', () => abrirKits(atividadeDaCategoria(novaVisitaCategoria), porPecaNaOS, renderPecasOS));
+  $('vr-kit').addEventListener('click', () => { if (vr) abrirKits(vr.ativ ? vr.ativ.get() : atividadeAtual, (x, q) => { if (vr) porItemNaVendaRapida(x, q); }, pintarVendaRapida); });
+  $('venda-kit').addEventListener('click', () => abrirKits(formAtividade || atividadeSugerida(vendaProdutorId), (x, q) => {
+    formItens = formItens.filter(i => (i.produto || '').trim() || i.custoUnit > 0 || i.precoUnit > 0);
+    formItens.push({ ...novoItem(), ...(x.avulsa ? { produto: x.texto, categoria: categoriaPorPalavra(x.texto), precoManual: true } : itemDoCatalogo(x)), quantidade: q });
+  }, renderItensVenda));
+  // ---------- Administração → Kits de peças ----------
+  function renderKitsAdmin() {
+    const box = $('adm-kits');
+    if (!box) return;
+    box.innerHTML = '';
+    ATIVIDADES.forEach(a => {
+      const l = kits.filter(k => (k.atividade || 'leite') === a.id);
+      if (!l.length) return;
+      const h = document.createElement('div'); h.className = 'section-label'; h.textContent = a.nome; box.appendChild(h);
+      l.forEach(k => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'adm-peca';
+        b.innerHTML = '<span class="pe-item-txt"><span class="pe-item-desc"></span><span class="pe-item-cod"></span></span>';
+        b.querySelector('.pe-item-desc').textContent = k.nome;
+        const soltas = (k.itens || []).filter(i => !i.catId && !i.pecaId).length;
+        b.querySelector('.pe-item-cod').textContent = plural((k.itens || []).length, 'peça', 'peças') + (soltas ? ' · falta escolher ' + soltas + ' no catálogo' : '');
+        b.addEventListener('click', () => abrirKitEd(k));
+        box.appendChild(b);
+      });
+    });
+  }
+  function abrirKitEd(k) {
+    if (!ehAdmin()) return;
+    kitEd = k ? clonar(k) : { id: novoId(), nome: '', atividade: atividadeAtual, itens: [] };
+    $('ke-titulo').textContent = k ? 'Editar kit' : 'Novo kit';
+    $('ke-nome').value = kitEd.nome;
+    campoUmaAtividade($('ke-ativ'), kitEd.atividade, v => { kitEd.atividade = v; });
+    $('ke-excluir').hidden = !k;
+    pintarKitEd();
+    $('modal-kit-ed').hidden = false;
+  }
+  function pintarKitEd() {
+    const box = $('ke-itens');
+    box.innerHTML = '';
+    const trocar = i => abrirCatalogo({ onde: 'levar', titulo: i ? 'Qual peça é "' + i.descricao + '"?' : 'Peça do kit', atividade: kitEd.atividade, aoEscolher: x => {
+      const novo = x.avulsa ? { catId: null, pecaId: null, codigo: '', descricao: (x.texto || '').trim(), unidade: 'un' }
+        : { catId: x.id || null, pecaId: x.pecaId || null, codigo: x.codigo || '', descricao: x.descricao || '', unidade: x.unidade || 'un' };
+      if (!novo.descricao) { avisar('Digite o nome da peça na busca antes de tocar em "+ Peça avulsa".'); return; }
+      if (i) Object.assign(i, novo); else kitEd.itens.push({ ...novo, qtd: 1 });
+      pintarKitEd();
+    } });
+    kitEd.itens.forEach((i, idx) => {
+      const row = document.createElement('div');
+      row.className = 'lvr-item';
+      row.innerHTML = '<button type="button" class="lvr-nome ke-nome"></button><span class="vr-qtd"><button type="button" class="vr-menos">−</button><input type="text" inputmode="decimal" class="vr-n mono-input"><button type="button" class="vr-mais">+</button></span>';
+      const n = row.querySelector('.ke-nome');
+      n.textContent = i.descricao;
+      if (!i.catId && !i.pecaId) { const s = document.createElement('small'); s.textContent = 'toque para escolher no catálogo'; n.appendChild(s); }
+      n.addEventListener('click', () => trocar(i));
+      const q = row.querySelector('.vr-n');
+      q.value = numTxt(i.qtd); q.setAttribute('aria-label', 'Quantidade de ' + i.descricao);
+      row.querySelector('.vr-menos').setAttribute('aria-label', 'Tirar um de ' + i.descricao);
+      row.querySelector('.vr-mais').setAttribute('aria-label', 'Mais um de ' + i.descricao);
+      const por = v => { if (v > 0) i.qtd = r3(v); else kitEd.itens.splice(idx, 1); pintarKitEd(); };
+      q.addEventListener('change', () => por(parseNum(q.value)));
+      row.querySelector('.vr-menos').addEventListener('click', () => por(Number(i.qtd) - 1));
+      row.querySelector('.vr-mais').addEventListener('click', () => por(Number(i.qtd) + 1));
+      box.appendChild(row);
+    });
+    const add = document.createElement('button');
+    add.type = 'button'; add.className = 'bloco-editar lvr-add'; add.textContent = '+ Peça do catálogo';
+    add.addEventListener('click', () => trocar(null));
+    box.appendChild(add);
+  }
+  $('adm-kit-novo').addEventListener('click', () => abrirKitEd(null));
+  $('ke-cancelar').addEventListener('click', () => { kitEd = null; $('modal-kit-ed').hidden = true; });
+  $('ke-salvar').addEventListener('click', async () => {
+    kitEd.nome = $('ke-nome').value.trim();
+    if (!kitEd.nome) { avisar('Escreva o nome do kit.'); return; }
+    if (!kitEd.itens.length) { avisar('Ponha pelo menos uma peça no kit.'); return; }
+    const k = kitEd, l = kits.some(x => x.id === k.id) ? kits.map(x => (x.id === k.id ? k : x)) : kits.concat(k);
+    $('modal-kit-ed').hidden = true;
+    await gravarKits(l);
+  });
+  $('ke-excluir').addEventListener('click', async () => {
+    const k = kitEd;
+    if (!(await confirmar('Excluir o kit "' + k.nome + '"? As OS e vendas já lançadas não mudam.', 'Excluir'))) return;
+    $('modal-kit-ed').hidden = true;
+    await gravarKits(kits.filter(x => x.id !== k.id));
+  });
 
   // ---------- a janela ----------
   const CAT_MAX = 80;
@@ -17078,7 +17303,7 @@
       titulo('Dados do serviço');
       grade([
         ['Data do serviço', st === 'agendada' ? 'Marcada para ' + fmtDate(v.agendadaPara) : fmtDate(v.data)], ['Categoria', CAT_LABEL[v.categoria] || '-'], ['Técnico', tecNome || '-'],
-        ['Horário', v.horaInicio ? v.horaInicio + (v.horaFim ? ' às ' + v.horaFim : '') : '-'], ['Tempo total', fmtDur(v.duracaoMin) || '-'], ['Km rodados', temValor(v.km) ? numBR(v.km, 1) + ' km' : '-']
+        ['Horário', v.horaInicio ? v.horaInicio + (v.horaFim ? ' às ' + v.horaFim : '') : '-'], ['Tempo total', fmtDur(v.duracaoMin) || '-'], ['Km rodados', temValor(v.km) ? numBR(v.km, 1) + ' km' + (v.kmAproximado ? ' (aprox.)' : '') : '-']
       ], 3);
       if (v.motivo) { titulo('Chamado'); paragrafo(v.motivo + (v.urgencia === 'urgente' ? ' (urgente)' : ''), { tam: 9.8 }); }
       const eqIds = v.equipamentos || [];

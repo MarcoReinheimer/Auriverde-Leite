@@ -3896,3 +3896,15 @@
   .mais-sobre .row .k { flex: none; }
   .mais-sobre .row .v { text-align: right; }
   .mais-sobre .v.alerta { color: var(--soon); }
+  /* kits, ditado na OS */
+  .kit-linha { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .kit-linha > * { margin: 0 !important; }
+  .kit-linha > :last-child { min-width: 84px; width: auto; }
+  #modal-vr .kit-linha { margin-top: 10px; }
+  .ke-nome { flex: 1; min-width: 0; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+  .ke-nome small { display: block; font-size: 12px; color: var(--soon); }
+  .os-rot-mic { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; margin-bottom: 4px; }
+  .os-rot-mic label { margin: 0 !important; }
+  .os-mic { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; flex: none; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--ink-soft); cursor: pointer; }
+  .os-mic .ic { width: 18px; height: 18px; }
+  .os-mic.on { border-color: var(--tax); color: var(--tax); }
