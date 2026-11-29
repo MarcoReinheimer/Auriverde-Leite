@@ -52,7 +52,7 @@
     const p = (typeof produtoresTodos !== 'undefined' && produtoresTodos.find(x => x.id === pid)) || produtores.find(x => x.id === pid);
     if (!p) return;
     const acts = atividadesDoProdutor(p);
-    if (acts.includes(atividade) && Array.isArray(p.atividades) && p.atividades.length) return;
+    if (acts.includes(atividade)) return;   // sem atividades no cadastro já vale Leite: não regrava à toa
     const nova = ATIVIDADES.map(a => a.id).filter(a => acts.includes(a) || a === atividade);
     gravar('update', 'produtores/' + pid, { atividades: nova });
   }
@@ -122,7 +122,7 @@
     const v = document.body.dataset.view;
     try {
       if (v === 'home') renderResumoHome();
-      if (v === 'ordens') renderOrdens();
+      if (!$('view-ordens').hidden) renderOrdens();   // também quando a lista está ao lado da ficha
       if (v === 'vendas') { renderResumoVendas(); renderOrcamentos(); }
     } catch (e) {}
   }
@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.14';
+  const APP_VERSAO = '2026.11.28.15';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -1043,7 +1043,7 @@
   const XLSX_MOEDA = '"R$" #,##0.00';
   const XLSX_DATA = 'dd/mm/yyyy';
   async function gerarXlsx(ExcelJS, abas) {
-    const VERDE = 'FF0E3B5C';
+    const VERDE = 'FF0B6B3A';
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Auriverde Posto 66';
     wb.created = new Date();
@@ -1083,7 +1083,7 @@
         col.alignment = c.wrap ? { wrapText: true, vertical: 'top' } : { vertical: 'top' };
       });
       // células coloridas por faixa (ex.: Limp dentro / atenção / fora do padrão): linha.__cor = { chave: 'ok' | 'atencao' | 'fora' }
-      const XLSX_FAIXA = { ok: ['FFE2F3F0', 'FF157A6E'], atencao: ['FFFBF0DA', 'FF9A6410'], fora: ['FFF6DED8', 'FFB5412B'] };
+      const XLSX_FAIXA = { ok: ['FFE3F1E9', 'FF007A3D'], atencao: ['FFFBF0DA', 'FF9A6410'], fora: ['FFF6DED8', 'FFB5412B'] };
       linhas.forEach((l, ri) => {
         if (!l || !l.__cor) return;
         colunas.forEach((c, ci) => {
@@ -1117,7 +1117,7 @@
         const tr = ws.addRow(vals);
         tr.eachCell({ includeEmpty: true }, (cell, n) => {
           cell.font = { name: 'IBM Plex Sans', bold: true };
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2F3F0' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE3F1E9' } };
           cell.border = { top: { style: 'thin', color: { argb: VERDE } } };
           const c = colunas[n - 1];
           cell.numFmt = (c && c.fmt && c.fmt !== XLSX_DATA && !c.ehData) ? c.fmt : 'General';
@@ -5106,8 +5106,8 @@
 
       const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' }));
       const W = 210, H = 297, M = 14, LARG = W - 2 * M;
-      const VERDE = [14, 59, 92], VERDE_ESC = [8, 42, 66], OURO = [242, 184, 75], TINTA = [20, 34, 44], SUAVE = [86, 102, 115],
-        LINHA = [223, 230, 235], FUNDO = [242, 246, 248], ACENTO = [21, 122, 110], BRANCO = [255, 255, 255], VERMELHO = [181, 65, 43], AMARELO = [154, 100, 16];
+      const VERDE = [11, 107, 58], VERDE_ESC = [7, 72, 42], OURO = [242, 184, 75], TINTA = [22, 34, 27], SUAVE = [90, 106, 96],
+        LINHA = [225, 231, 226], FUNDO = [243, 245, 242], ACENTO = [0, 122, 61], BRANCO = [255, 255, 255], VERMELHO = [181, 65, 43], AMARELO = [154, 100, 16];
       const iconeTitulo = await prepararIconesPdf(VERDE);
       const COR_Q = { bom: ACENTO, atencao: AMARELO, ruim: VERMELHO };
       const nomeProd = pdfTxt(p.nome || 'Produtor');
@@ -6402,7 +6402,7 @@
       const cab = ws.getRow(1);
       cab.height = 30;
       cab.eachCell(cell => {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0E3B5C' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B6B3A' } };
         cell.font = { name: 'IBM Plex Sans', bold: true, color: { argb: 'FFFFFFFF' } }; cell.border = { bottom: { style: 'medium', color: { argb: 'FFF2B84B' } } };
         cell.alignment = { vertical: 'middle', wrapText: true };
       });
@@ -6419,7 +6419,7 @@
       const inst = wb.addWorksheet('Instruções');
       inst.columns = [{ header: 'Coluna', key: 'c', width: 34 }, { header: 'O que colocar', key: 'o', width: 70 }];
       inst.getRow(1).eachCell(cell => {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0E3B5C' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B6B3A' } };
         cell.font = { name: 'IBM Plex Sans', bold: true, color: { argb: 'FFFFFFFF' } }; cell.border = { bottom: { style: 'medium', color: { argb: 'FFF2B84B' } } };
       });
       const EXPLICA = {
@@ -6741,7 +6741,7 @@
     const box = bloco.querySelector('.ap-escolha');
     const sub = bloco.querySelector('.entrada-sub');
     if (sub) sub.textContent = 'Com qual atividade você vai trabalhar?';
-    apAtiv = atividadeAtual;
+    apAtiv = apAtiv || atividadeAtual;   // não perde a escolha se a tela for redesenhada
     box.hidden = false;
     box.setAttribute('aria-label', 'Atividade');
     box.innerHTML = '';
@@ -6767,6 +6767,7 @@
   }
   function entrarNoApp() {
     if (apAtiv && ATIV[apAtiv]) { mudarAtividade(apAtiv); classeAtividade(); }
+    apAtiv = null;
     clearTimeout(timerEntrada);
     if (acesso.estado !== 'ativo') return;
     entrouNestaSessao = true;
@@ -6824,7 +6825,7 @@
   function avatarSrc(url, nome) {
     if (url) return url;
     const letra = ((nome || '?').trim()[0] || '?').toUpperCase().replace(/[<>&"']/g, '?');
-    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#0E3B5C"/><text x="20" y="26.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#fff">' + letra + '</text></svg>');
+    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#0B6B3A"/><text x="20" y="26.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#fff">' + letra + '</text></svg>');
   }
   function nomeUsuario(u, perfis) {
     return u.apelido || (perfis && perfis[u.id] && perfis[u.id].name) || 'Sem nome';
@@ -9613,7 +9614,7 @@
     return {
       ...resto,
       produtorId: pid, produtorNome: p.nome || (v && v.produtorNome) || '', produtorLocal: localDoProdutor(p) || '',
-      status: statusOS(v), tipo: tipoOS(v), atividade: atividadeDe(v),
+      status: statusOS(v), tipo: tipoOS(v), atividade: v.categoria ? atividadeDaCategoria(v.categoria) : atividadeDe(v),
       itensRevisados: revisao && revisao.itens ? itensFeitosLabels(revisao.itens) : [],
       fotosN: (fotos || []).length, temAssinatura: !!assinatura
     };
@@ -10906,8 +10907,8 @@
       const d = dadosPainel();
       const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' }));
       const W = 210, H = 297, M = 14, LARG = W - 2 * M;
-      const MARCA = [14, 59, 92], MARCA_ESC = [8, 42, 66], OURO = [242, 184, 75], TINTA = [20, 34, 44], SUAVE = [86, 102, 115], LINHA = [223, 230, 235],
-        FUNDO = [242, 246, 248], BRANCO = [255, 255, 255], ACENTO = [21, 122, 110], VERMELHO = [181, 65, 43];
+      const MARCA = [11, 107, 58], MARCA_ESC = [7, 72, 42], OURO = [242, 184, 75], TINTA = [22, 34, 27], SUAVE = [90, 106, 96], LINHA = [225, 231, 226],
+        FUNDO = [243, 245, 242], BRANCO = [255, 255, 255], ACENTO = [0, 122, 61], VERMELHO = [181, 65, 43];
       const cT = c => doc.setTextColor(c[0], c[1], c[2]), cF = c => doc.setFillColor(c[0], c[1], c[2]), cL = c => doc.setDrawColor(c[0], c[1], c[2]);
       const fonte = (t, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(t); };
       let y = 0;
@@ -11552,7 +11553,7 @@
       cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       // no quadro grande do tablet o traço engrossa um pouco, para não sumir no PDF
-      ctx.lineWidth = 2.4 * Math.min(Math.max(r.width / 420, 1), 1.6); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#14222C';
+      ctx.lineWidth = 2.4 * Math.min(Math.max(r.width / 420, 1), 1.6); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#16221B';
       if (!tracos.length) { base = null; vista = { k: 1, x: 0, y: 0 }; osAssinDesenhou = false; $('os-assin-guia').hidden = false; return; }
       desenhando = false; ult = null;
       enquadrar(r.width, r.height);
@@ -12329,7 +12330,7 @@
     if (horaValida(hora)) { const [h, m] = hora.split(':'); return ' às ' + Number(h) + 'h' + (m !== '00' ? m : ''); }
     return periodo === 'manha' ? ' de manhã' : periodo === 'tarde' ? ' à tarde' : '';
   }
-  const VER_CAT = { ordenha: 'a ordenhadeira', resfriador: 'o resfriador', conforto: 'o conforto animal' };
+  const VER_CAT = { ordenha: 'a ordenhadeira', resfriador: 'o resfriador', conforto: 'o conforto animal', aves: 'o aviário', suinos: 'a granja' };
   function paraQueFala(tipo, cat) {
     if (tipo === 'preventiva') return 'para a revisão d' + (VER_CAT[cat] || VER_CAT.ordenha);
     if (tipo === 'instalacao') return 'para a instalação';
@@ -12903,6 +12904,7 @@
     // ---- categoria, tipo e urgência (no texto todo) ----
     if (/\b(resfri\w*|tanques?|gel(a|ar|ando|ou|ava|am)\b|esfri\w*|compressor\w*)/.test(norm)) r.categoria = 'resfriador';
     else if (/\b(ventila\w*|aspers\w*|compost\w*|canzi\w*|camas?\b|bebedouro\w*|exaust\w*)/.test(norm)) r.categoria = 'conforto';
+    if (atividadeAtual !== 'leite') r.categoria = atividadeAtual;   // anotada em Aves ou Suínos
     if (/\b(revis\w*|preventiv\w*)/.test(norm)) r.tipo = 'preventiva';
     else if (/\binstal\w*/.test(norm)) r.tipo = 'instalacao';
     else if (/\b(quebr\w*|parou|parad[oa]s?|vazand\w*|vazament\w*|nao\s+(funciona\w*|liga\w*|gela\w*|esfria\w*)|perdendo\s+vacuo|sem\s+vacuo|estragou|queimou)\b/.test(norm)) r.tipo = 'corretiva';
@@ -13044,7 +13046,7 @@
       inp.addEventListener('change', () => { if (horaValida(inp.value)) { r.hora = inp.value; r.periodo = ''; anAberto = ''; renderAnResultado(); } });
       op.appendChild(inp);
     } else if (anAberto === 'categoria') {
-      [['ordenha', 'Ordenha'], ['resfriador', 'Resfriador'], ['conforto', 'Conforto']].forEach(([k, t]) => opcao(t, r.categoria === k, () => { r.categoria = k; anAberto = ''; }, CAT_COLOR[k]));
+      [['ordenha', 'Ordenha'], ['resfriador', 'Resfriador'], ['conforto', 'Conforto'], ['aves', 'Aves'], ['suinos', 'Suínos']].forEach(([k, t]) => opcao(t, r.categoria === k, () => { r.categoria = k; anAberto = ''; }, CAT_COLOR[k]));
     } else if (anAberto === 'tipo') {
       [['visita', 'Visita'], ['preventiva', 'Preventiva'], ['corretiva', 'Corretiva'], ['instalacao', 'Instalação']].forEach(([k, t]) => opcao(t, r.tipo === k, () => { r.tipo = k; anAberto = ''; }));
     } else if (anAberto === 'motivo') {
@@ -14494,7 +14496,7 @@
   async function pdfOrdemax(d, itens) {
     const JsPDF = await carregarJsPDF();
     const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' }));
-    const F = doc.__fonte, VERDE = [14, 59, 92];
+    const F = doc.__fonte, VERDE = [11, 107, 58];
     const T = (s, x, y, o) => doc.text(pdfTxt(s), x, y, o);
     const fonte = (tam, neg) => { doc.setFont(F, neg ? 'bold' : 'normal'); doc.setFontSize(tam); };
     const caixa = (x1, y1, x2, y2, pontilhada) => {
@@ -16523,8 +16525,8 @@
       }
       const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' }));
       const W = 210, H = 297, M = 14, LARG = W - 2 * M;
-      const VERDE = [14, 59, 92], VERDE_ESC = [8, 42, 66], OURO = [242, 184, 75], TINTA = [20, 34, 44], SUAVE = [86, 102, 115],
-        LINHA = [223, 230, 235], FUNDO = [242, 246, 248], ACENTO = [21, 122, 110], BRANCO = [255, 255, 255], VERMELHO = [181, 65, 43];
+      const VERDE = [11, 107, 58], VERDE_ESC = [7, 72, 42], OURO = [242, 184, 75], TINTA = [22, 34, 27], SUAVE = [90, 106, 96],
+        LINHA = [225, 231, 226], FUNDO = [243, 245, 242], ACENTO = [0, 122, 61], BRANCO = [255, 255, 255], VERMELHO = [181, 65, 43];
       const iconeTitulo = await prepararIconesPdf(VERDE);
       const cT = c => doc.setTextColor(c[0], c[1], c[2]), cF = c => doc.setFillColor(c[0], c[1], c[2]), cL = c => doc.setDrawColor(c[0], c[1], c[2]);
       const fonte = (t, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(t); };
@@ -16804,10 +16806,10 @@
 
       const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' }));
       const W = 210, H = 297, M = 14, LARG = W - 2 * M;
-      const MARCA = [14, 59, 92], MARCA_ESC = [8, 42, 66], OURO = [242, 184, 75], TINTA = [20, 34, 44], SUAVE = [86, 102, 115],
-        LINHA = [223, 230, 235], FUNDO = [242, 246, 248], BRANCO = [255, 255, 255];
+      const MARCA = [11, 107, 58], MARCA_ESC = [7, 72, 42], OURO = [242, 184, 75], TINTA = [22, 34, 27], SUAVE = [90, 106, 96],
+        LINHA = [225, 231, 226], FUNDO = [243, 245, 242], BRANCO = [255, 255, 255];
       // situação: cor do texto e fundo do selo (o texto escrito vai junto, para não depender só da cor)
-      const COR_SIT = { ok: [[21, 122, 110], [226, 243, 240]], atencao: [[154, 100, 16], [251, 240, 218]], fora: [[181, 65, 43], [246, 222, 216]], sem: [[86, 102, 115], [235, 239, 242]] };
+      const COR_SIT = { ok: [[0, 122, 61], [227, 241, 233]], atencao: [[154, 100, 16], [251, 240, 218]], fora: [[181, 65, 43], [246, 222, 216]], sem: [[90, 106, 96], [236, 240, 237]] };
       const cT = c => doc.setTextColor(c[0], c[1], c[2]), cF = c => doc.setFillColor(c[0], c[1], c[2]), cL = c => doc.setDrawColor(c[0], c[1], c[2]);
       const fonte = (tm, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(tm); };
       const num = numOS(v.numero);
@@ -19891,7 +19893,7 @@
   const CF_CAMA = { compost: 'Compost barn', areia: 'Areia', colchao: 'Colchão' };
   const CF_LISTAS = { ventCheck: CF_VENT_CHECK, ventServ: CF_VENT_SERV, aspLocal: CF_ASP_LOCAL, aspCheck: CF_ASP_CHECK, aspServ: CF_ASP_SERV };
   const ITU_FAIXAS = { verde: 'Sem estresse', amarelo: 'Estresse leve', laranja: 'Estresse moderado', vermelho: 'Estresse severo' };
-  const ITU_COR_PDF = { verde: [21, 122, 110], amarelo: [168, 128, 0], laranja: [204, 106, 18], vermelho: [181, 72, 47] };
+  const ITU_COR_PDF = { verde: [0, 122, 61], amarelo: [168, 128, 0], laranja: [204, 106, 18], vermelho: [181, 72, 47] };
   const rotuloDe = (lista, id) => (lista.find(x => x[0] === id) || [])[1] || id;
   // ITU = (1,8×T + 32) − (0,55 − 0,0055×UR) × (1,8×T − 26)
   function calcITU(t, ur) {
@@ -20957,7 +20959,7 @@
     const g = c.getContext('2d');
     let semente = 0; for (const ch of nome) semente = (semente * 31 + ch.charCodeAt(0)) % 9973;
     const rnd = () => { semente = (semente * 7919 + 17) % 9973; return semente / 9973; };
-    g.strokeStyle = '#1B2A4A'; g.lineWidth = 3.2; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.strokeStyle = '#16382A'; g.lineWidth = 3.2; g.lineCap = 'round'; g.lineJoin = 'round';
     g.beginPath();
     let x = 30, y = 92;
     g.moveTo(x, y);
@@ -21074,11 +21076,11 @@
     // Adriana Zanella: preventiva feita, avaliação de conforto e a próxima revisão marcada
     OS('dp1', 'do11', concluida(-150, 0, { tipo: 'preventiva', categoria: 'ordenha', motivo: 'Revisão semestral da ordenhadeira', equipamentos: ['edp1o', 'edp1b'],
       descricao: 'Revisão completa da ordenhadeira, troca de teteiras e dos reparos de pulsadores, regulagem do vácuo.', revisao: revisao(-150, ['teteiras', 'pulsadores', 'reguladoraVacuo', 'limpezaGeral']),
-      componentesTrocados: ['teteira-borracha', 'reparo-pulsador', 'mangueira-curta', 'filtro-reguladora'], teste: teste(true), pecas: pecasRev, _foto: ['wrench', 'Revisão da ordenhadeira', ['#1C5A82', '#0B2E47']], _assina: true }));
+      componentesTrocados: ['teteira-borracha', 'reparo-pulsador', 'mangueira-curta', 'filtro-reguladora'], teste: teste(true), pecas: pecasRev, _foto: ['wrench', 'Revisão da ordenhadeira', ['#1F5F3F', '#0B3D26']], _assina: true }));
     OS('dp1', 'do12', concluida(-38, 1, { tipo: 'visita', categoria: 'conforto', motivo: 'Avaliação de conforto no compost barn', equipamentos: ['edp1v', 'edp1a'],
       descricao: 'Ventiladores e nebulização conferidos, cama revolvida duas vezes ao dia.',
       conforto: { ventilacao: { total: 6, funcionando: 6, equip: [] }, aspersao: { bicos: 24, entupidos: 0 }, ambiente: { temperatura: 25, umidade: 70, itu: 73.6, ituClasse: 'laranja', fr: 52 },
-        cama: { tipo: 'compost', area: 540, vacas: 42, m2Vaca: 12.9 } }, _foto: ['fan', 'Ventilação do compost barn', ['#1F8577', '#0B3B37']], _assina: true }));
+        cama: { tipo: 'compost', area: 540, vacas: 42, m2Vaca: 12.9 } }, _foto: ['fan', 'Ventilação do compost barn', ['#2E7D5B', '#12402B']], _assina: true }));
     OS('dp1', 'do13', { status: 'agendada', tipo: 'preventiva', categoria: 'ordenha', data: d(-4), agendadaPara: d(6), tecnicoId: tec(0),
       motivo: 'Revisão semestral e teste da ordenhadeira', equipamentos: ['edp1o'], historico: hist([['criou', 'agendada', -4]], eu), criadoPor: eu, criadoEm: em(-4) });
 
@@ -21089,14 +21091,14 @@
     OS('dp2', 'do22', concluida(-62, 1, { historico: hist([['abriu', 'aberta', -65], ['agendou', 'agendada', -64], ['iniciou', 'andamento', -62], ['concluiu', 'concluida', -62]], tec(1)), criadoEm: em(-65), tipo: 'corretiva', categoria: 'resfriador', motivo: 'Leite chegando a 6 °C na coleta', equipamentos: ['edp2r'], equipamentoProblema: 'edp2r',
       defeito: 'Condensador sujo e ventilador do condensador fraco.', descricao: 'Limpeza do condensador e troca do motor do ventilador.', temperaturaLeite: 4.8,
       resfriador: { tempoAte4: 205, pressaoAlta: 270, pressaoBaixa: 32, corrente: 13.5, tensao: 218, condensadorLimpo: false, agitadorOk: true, termostatoOk: true },
-      pecas: [{ descricao: 'Motor do ventilador do condensador', qtd: 1, unidade: 'un', precoUnit: 0, valor: 0 }], _foto: ['snowflake', 'Condensador do resfriador', ['#2D6A8F', '#12324A']], _assina: true }));
+      pecas: [{ descricao: 'Motor do ventilador do condensador', qtd: 1, unidade: 'un', precoUnit: 0, valor: 0 }], _foto: ['snowflake', 'Condensador do resfriador', ['#3A7D4E', '#173F27']], _assina: true }));
     OS('dp2', 'do23', { status: 'aberta', tipo: 'corretiva', categoria: 'resfriador', data: d(-1), urgencia: 'urgente', equipamentos: ['edp2r'], equipamentoProblema: 'edp2r',
       motivo: 'O leite está demorando para gelar. Hoje de manhã estava a 6 °C.', origem: 'produtor', historico: hist([['abriu', 'aberta', -1]], eu), criadoPor: eu, criadoEm: em(-1) });
 
     // Rosane Bortolini: CCS alta, corretiva recente e teste marcado
     OS('dp3', 'do31', concluida(-95, 0, { tipo: 'preventiva', categoria: 'ordenha', motivo: 'Revisão da ordenhadeira', equipamentos: ['edp3o'],
       descricao: 'Troca de teteiras, limpeza geral e regulagem da máquina.', revisao: revisao(-95, ['teteiras', 'limpezaGeral', 'regulagemMaquina']),
-      componentesTrocados: ['teteira-borracha', 'mangueira-curta'], teste: teste(false), pecas: pecasRev.slice(0, 1), _foto: ['wrench', 'Troca das teteiras', ['#1C5A82', '#0B2E47']], _assina: true }));
+      componentesTrocados: ['teteira-borracha', 'mangueira-curta'], teste: teste(false), pecas: pecasRev.slice(0, 1), _foto: ['wrench', 'Troca das teteiras', ['#1F5F3F', '#0B3D26']], _assina: true }));
     OS('dp3', 'do32', concluida(-21, 1, { historico: hist([['abriu', 'aberta', -22], ['iniciou', 'andamento', -21], ['concluiu', 'concluida', -21]], tec(1)), criadoEm: em(-22), tipo: 'corretiva', categoria: 'ordenha', motivo: 'Vazamento de leite no coletor', equipamentos: ['edp3o'], equipamentoProblema: 'edp3o',
       defeito: 'Borracha do coletor ressecada.', descricao: 'Troca da borracha do coletor e teste de vácuo.', vacuoKpa: 44,
       pecas: [{ descricao: 'Borracha do coletor', qtd: 4, unidade: 'un', precoUnit: 0, valor: 0 }], _assina: true }));
@@ -21107,7 +21109,7 @@
     OS('dp4', 'do41', concluida(-170, 0, { tipo: 'instalacao', categoria: 'resfriador', motivo: 'Instalação do resfriador novo', equipamentos: ['edp4r'],
       descricao: 'Resfriador de 1.000 L instalado, testado e produtor orientado sobre a limpeza.', temperaturaLeite: 3.6,
       resfriador: { tempoAte4: 140, pressaoAlta: 240, pressaoBaixa: 36, corrente: 9.5, tensao: 220, condensadorLimpo: true, agitadorOk: true, termostatoOk: true },
-      _foto: ['snowflake', 'Resfriador novo instalado', ['#2D6A8F', '#12324A']], _assina: true }));
+      _foto: ['snowflake', 'Resfriador novo instalado', ['#3A7D4E', '#173F27']], _assina: true }));
     OS('dp4', 'do42', concluida(-30, 1, { tipo: 'preventiva', categoria: 'ordenha', motivo: 'Revisão da ordenhadeira balde ao pé', equipamentos: ['edp4o'],
       descricao: 'Troca de teteiras e de mangueiras curtas.', revisao: revisao(-30, ['teteiras', 'mangueiraLeite']),
       componentesTrocados: ['teteira-borracha', 'mangueira-curta'], pecas: pecasRev.slice(0, 1), _assina: true }));
@@ -21119,7 +21121,7 @@
     OS('dp5', 'do52', concluida(-12, 1, { tipo: 'visita', categoria: 'conforto', motivo: 'Vacas ofegantes à tarde', equipamentos: ['edp5v', 'edp5a'],
       descricao: 'Dois ventiladores parados e dois bicos entupidos. Bicos limpos; ventiladores ficam para a próxima visita.',
       conforto: { ventilacao: { total: 10, funcionando: 8, equip: [] }, aspersao: { bicos: 24, entupidos: 2 }, ambiente: { temperatura: 27, umidade: 65, itu: 76.2, ituClasse: 'laranja', fr: 64 },
-        cama: { tipo: 'compost', area: 1080, vacas: 80, m2Vaca: 13.5 } }, _foto: ['fan', 'Ventiladores do compost barn', ['#1F8577', '#0B3B37']], _assina: true }));
+        cama: { tipo: 'compost', area: 1080, vacas: 80, m2Vaca: 13.5 } }, _foto: ['fan', 'Ventiladores do compost barn', ['#2E7D5B', '#12402B']], _assina: true }));
     OS('dp5', 'do53', { status: 'andamento', tipo: 'corretiva', categoria: 'conforto', data: d(0), agendadaPara: d(0), tecnicoId: tec(0), horaInicio: '09:10',
       motivo: 'Trocar os motores dos dois ventiladores parados', equipamentos: ['edp5v'], equipamentoProblema: 'edp5v',
       historico: hist([['criou', 'agendada', -5], ['iniciou', 'andamento', 0]], tec(0)), criadoPor: eu, criadoEm: em(-5) });
@@ -22863,6 +22865,7 @@
   function integEntrarComo(id) {
     if (!DEMO_ATIVO || !adminReal() || !demoComoInfo(id)) return;
     if (apAtiv && ATIV[apAtiv]) { mudarAtividade(apAtiv); classeAtividade(); }
+    apAtiv = null;
     if (id === 'tela') { location.href = './?tv'; return; }   // a tela abre no endereço dela e não grava nada
     clearTimeout(timerEntrada);
     entrouNestaSessao = true;
