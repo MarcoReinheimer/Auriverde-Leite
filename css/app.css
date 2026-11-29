@@ -3908,3 +3908,28 @@
   .os-mic { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; flex: none; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--ink-soft); cursor: pointer; }
   .os-mic .ic { width: 18px; height: 18px; }
   .os-mic.on { border-color: var(--tax); color: var(--tax); }
+  /* concluir e enviar */
+  .os-form .modal-actions { flex-wrap: wrap; }
+  #visita-enviar { flex: 1 1 100%; order: -1; }
+  #visita-enviar[hidden] { display: none; }
+  .vr-acoes #vr-enviar { grid-column: 1 / -1; order: -1; }
+  /* QR e ficha do equipamento */
+  .qr-video { display: block; width: 100%; max-height: 60vh; border-radius: 12px; background: #000; object-fit: cover; aspect-ratio: 3 / 4; }
+  @media (min-width: 720px) { .qr-video { aspect-ratio: 4 / 3; } }
+  .eqv-botoes #eqv-nova-os { grid-column: 1 / -1; order: -1; }
+  .os-agenda-acoes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  /* busca única */
+  .topo-acao.topo-busca .ic { width: 21px; height: 21px; }
+  .topo { grid-template-columns: minmax(92px, 1fr) auto minmax(92px, 1fr); }
+  .topo-acao[hidden] { display: none !important; }
+  .bt-sheet { min-height: 70vh; }
+  .bt-item > .ic { width: 18px; height: 18px; flex: none; color: var(--ink-soft); }
+  .bt-item .pe-item-txt { flex: 1; }
+  body[data-view="entrada"] .hero-busca { display: none !important; }
+  @media (max-width: 380px) {
+    .topo { grid-template-columns: minmax(44px, 1fr) auto minmax(88px, 1fr); }
+    .topo-titulo { max-width: calc(100vw - 150px); }
+  }
+  @media (max-width: 480px) { html.modo-cliente .topo-busca { display: none; } }
+  .es-acoes #es-repor { grid-column: 1 / -1; }
+  #bt-busca { width: 100%; }

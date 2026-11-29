@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.17';
+  const APP_VERSAO = '2026.11.29.1';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -3509,8 +3509,21 @@
     editandoVendaId = null;
     abrirVendaDetalhe(id, voltar);
     await integPerguntasDepois(id, registro, criadas);
+    return { ...(antesV || {}), ...registro, id };
   }
   $('venda-salvar').addEventListener('click', () => (formModo === 'orcamento' ? salvarOrcamentoForm() : salvarVenda()));
+  // "Salvar e enviar ao produtor": o mesmo salvar e, em seguida, o PDF no WhatsApp
+  $('venda-enviar').addEventListener('click', async () => {
+    const btn = $('venda-enviar');
+    if (btn.disabled) return;
+    if (formModo === 'orcamento') {
+      const id = salvarOrcamentoForm(), o = id && orcamentosTodos.find(x => x.id === id);
+      if (o) whatsDoOrcamento(o, $('oc-whats'), true);
+      return;
+    }
+    btn.disabled = true;
+    try { const v = await salvarVenda(); if (v) await enviarVenda(v); } finally { btn.disabled = false; }
+  });
   $('back-venda-form').addEventListener('click', async () => {
     const temAlgo = formItens.some(i => (i.produto || '').trim() || i.custoUnit > 0);
     if (temAlgo && !vendaFormSalva && !(await confirmar(formModo === 'orcamento' ? 'Sair sem salvar este orçamento?' : 'Sair sem salvar esta venda?', 'Sair sem salvar'))) return;
@@ -10774,7 +10787,136 @@
   $('eqv-fechar').addEventListener('click', () => { $('modal-equip-ver').hidden = true; });
   $('eqv-editar').addEventListener('click', () => { const e = equipamentosTodos.find(x => x.id === eqVerId); if (e) abrirEquipForm(e); });
   $('eqv-chamado').addEventListener('click', () => { const e = equipamentosTodos.find(x => x.id === eqVerId); $('modal-equip-ver').hidden = true; abrirChamado({ produtorId: currentProdutorId, equipamentoId: e && e.id, categoria: categoriaDoEquip(e) }); });
-  $('eqv-nova-os').addEventListener('click', () => { const e = equipamentosTodos.find(x => x.id === eqVerId); $('modal-equip-ver').hidden = true; openVisitaModal(null, { status: 'agendada', tipo: 'preventiva', equipamentoId: e && e.id, categoria: categoriaDoEquip(e) }); });
+  // veio do QR: o técnico está na frente do equipamento, então a OS já abre em andamento
+  $('eqv-nova-os').addEventListener('click', () => {
+    const e = equipamentosTodos.find(x => x.id === eqVerId), doQr = eqPeloQr === eqVerId;
+    $('modal-equip-ver').hidden = true;
+    openVisitaModal(null, { status: doQr ? 'andamento' : 'agendada', tipo: doQr ? 'corretiva' : 'preventiva', agendadaPara: doQr ? todayISO() : '', equipamentoId: e && e.id, categoria: categoriaDoEquip(e) });
+  });
+  // ---------- etiqueta QR ----------
+  // O QR só leva o endereço do app e os códigos internos (./?eq=<produtor>/<equipamento>): quem não tem login não vê nada.
+  var eqPeloQr = null;
+  const libs = {};
+  function carregarLib(arq, global) {
+    if (window[global]) return Promise.resolve(window[global]);
+    return libs[arq] || (libs[arq] = new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = './lib/' + arq;
+      s.onload = () => (window[global] ? ok(window[global]) : no(new Error(arq)));
+      s.onerror = () => { delete libs[arq]; no(new Error(arq)); };
+      document.head.appendChild(s);
+    }));
+  }
+  const linkDoEquip = (pid, eid) => new URL('./?eq=' + pid + '/' + eid, location.origin + location.pathname).href;
+  function lerLinkEquip(txt) {
+    try { const m = /^([\w-]+)\/([\w-]+)$/.exec(new URL(txt, location.href).searchParams.get('eq') || ''); return m ? { pid: m[1], eid: m[2] } : null; } catch (e) { return null; }
+  }
+  async function pdfEtiquetas(pid, lista) {
+    const [JsPDF, qr] = await Promise.all([carregarJsPDF(), carregarLib('qrcode.min.js', 'qrcode')]);
+    const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' })), p = produtoresTodos.find(x => x.id === pid) || {};
+    const COL = 2, LIN = 7, LW = 95, LH = 40, MX = 10, MY = 8.5;
+    const fonte = (t, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(t); };
+    lista.forEach((e, n) => {
+      const k = n % (COL * LIN);
+      if (n && !k) doc.addPage();
+      const x = MX + (k % COL) * LW, y = MY + Math.floor(k / COL) * LH;
+      doc.setDrawColor(190, 200, 193); doc.setLineWidth(0.2); doc.roundedRect(x + 1, y + 1, LW - 2, LH - 2, 2, 2);
+      const q = qr(0, 'M'); q.addData(linkDoEquip(pid, e.id)); q.make();
+      const m = q.getModuleCount(), tam = 32 / m;
+      doc.setFillColor(0, 0, 0);
+      for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) {
+        if (!q.isDark(r, c)) continue;
+        let f = c; while (f + 1 < m && q.isDark(r, f + 1)) f++;
+        doc.rect(x + 4 + c * tam, y + 4 + r * tam, (f - c + 1) * tam + 0.01, tam + 0.01, 'F');
+        c = f;
+      }
+      const tx = x + 40, tl = LW - 44;
+      doc.setTextColor(22, 34, 27); fonte(11, 'bold');
+      let ty = y + 9;
+      doc.splitTextToSize(pdfTxt(p.nome || 'Produtor'), tl).slice(0, 2).forEach(l => { doc.text(l, tx, ty); ty += 4.8; });
+      fonte(10);
+      ty += 1;
+      doc.splitTextToSize(pdfTxt(nomeEquip(e) + (subEquip(e) ? ' · ' + subEquip(e) : '')), tl).slice(0, 3).forEach(l => { doc.text(l, tx, ty); ty += 4.4; });
+      doc.setTextColor(11, 107, 58); fonte(8.5, 'bold'); doc.text('Auriverde Posto 66', tx, y + LH - 5);
+    });
+    return doc.output('blob');
+  }
+  $('eqv-qr').addEventListener('click', async () => {
+    const pid = currentProdutorId, e = equipamentosTodos.find(x => x.id === eqVerId), btn = $('eqv-qr');
+    if (!e || !pid) return;
+    let lista = [e];
+    const todos = equipamentos.filter(x => x.situacao !== 'desativado');
+    if (todos.length > 1 && await abrirDialogo('Etiqueta QR: de qual equipamento?', { ok: 'Todos deste produtor (' + todos.length + ')', cancelar: 'Só este' })) lista = todos;
+    btn.disabled = true;
+    try { await baixarArquivo('etiquetas-' + slug((produtorPorId(pid) || {}).nome || 'produtor') + '.pdf', await pdfEtiquetas(pid, lista), 'as etiquetas'); }
+    catch (x) { avisar('Não consegui gerar as etiquetas. Verifique a internet e tente de novo.'); }
+    finally { btn.disabled = false; }
+  });
+  function abrirEquipPeloQr(pid, eid) {
+    if (acesso.estado !== 'ativo' || !podeVer('visitas')) { avisar('Você não tem permissão para ver os equipamentos.'); return; }
+    if (!produtores.some(p => p.id === pid)) { avisar('O produtor desta etiqueta não está na lista (pode ter sido arquivado).'); return; }
+    eqPeloQr = eid;
+    integAbrirEquipamento(pid, eid, 'home');
+  }
+  // ---------- "Ler QR": câmera com o leitor do navegador ou, sem ele, o jsQR ----------
+  var qrStream = null, qrToken = 0;
+  const podeLerQr = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  function pararQr() { qrToken++; if (qrStream) { qrStream.getTracks().forEach(t => t.stop()); qrStream = null; } $('qr-video').srcObject = null; }
+  function qrLido(txt) {
+    const r = lerLinkEquip(txt);
+    if (!r) { $('qr-st').textContent = 'Este QR não é de um equipamento do app.'; return false; }
+    $('modal-qr').hidden = true;
+    pararQr();
+    abrirEquipPeloQr(r.pid, r.eid);
+    return true;
+  }
+  async function abrirLeitorQr() {
+    $('qr-st').textContent = 'Abrindo a câmera…';
+    $('modal-qr').hidden = false;
+    const t = ++qrToken, v = $('qr-video');
+    let ler = null;
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      if (t !== qrToken) { st.getTracks().forEach(x => x.stop()); return; }
+      qrStream = st;
+      v.srcObject = st;
+      await v.play();
+    } catch (e) {
+      if (t === qrToken) $('qr-st').textContent = e && e.name === 'NotAllowedError' ? 'A câmera foi bloqueada. Libere a câmera para o app e tente de novo.' : 'Não consegui abrir a câmera deste aparelho.';
+      return;
+    }
+    try {
+      if (window.BarcodeDetector && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+        const d = new BarcodeDetector({ formats: ['qr_code'] });
+        ler = async () => { const l = await d.detect(v); return l.length ? l[0].rawValue : ''; };
+      }
+    } catch (e) {}
+    if (!ler) {
+      let jsQR;
+      try { jsQR = await carregarLib('jsQR.min.js', 'jsQR'); } catch (e) { if (t === qrToken) $('qr-st').textContent = 'Não consegui abrir o leitor. Verifique a internet.'; return; }
+      const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+      ler = async () => {
+        const k = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight, 1));
+        cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+        if (!cv.width) return '';
+        cx.drawImage(v, 0, 0, cv.width, cv.height);
+        const r = jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
+        return r ? r.data : '';
+      };
+    }
+    if (t !== qrToken) return;
+    $('qr-st').textContent = 'Aponte para a etiqueta do equipamento.';
+    while (t === qrToken) {
+      let txt = '';
+      try { txt = await ler(); } catch (e) {}
+      if (t !== qrToken) return;
+      if (txt && qrLido(txt)) return;
+      await new Promise(r => setTimeout(r, 180));
+    }
+  }
+  $('qr-fechar').addEventListener('click', () => { $('modal-qr').hidden = true; });
+  new MutationObserver(() => { if ($('modal-qr').hidden) pararQr(); }).observe($('modal-qr'), { attributes: true, attributeFilter: ['hidden'] });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && !$('modal-qr').hidden) $('modal-qr').hidden = true; });
   $('eqv-remover').addEventListener('click', async () => {
     const e = equipamentosTodos.find(x => x.id === eqVerId);
     const pid = currentProdutorId;
@@ -10871,6 +11013,9 @@
     document.querySelector('#os-status-toggle [data-st="concluida"]').hidden = !jaFoi && osStatus !== 'concluida';
     const podeConcluir = !jaFoi && (osStatus === 'andamento' || (!!osBase && ['aberta', 'agendada'].includes(osStatus)));
     $('visita-concluir').hidden = !podeConcluir;
+    $('visita-enviar').hidden = !podeConcluir || !podeVer('exportar');
+    if (exec && podeConcluir && podeVer('exportar') && navigator.onLine) carregarJsPDF().catch(() => {});   // o PDF sai na hora de enviar
+    $('visita-concluir').className = $('visita-enviar').hidden ? 'btn-primary' : 'btn-secondary';
     $('visita-save').className = podeConcluir ? 'btn-secondary' : 'btn-primary';
     pintarFrasesOS();
     if (exec) calcularKm();
@@ -11612,13 +11757,14 @@
     // "Compartilhar → Auriverde Posto 66": o Chrome manda titulo, texto e link (às vezes sem o compartilhado=1)
     const compartilhado = q.get('compartilhado') || q.has('texto') || q.has('titulo') || q.has('link')
       ? ['titulo', 'texto', 'link'].map(k => String(q.get(k) || '').trim()).filter(Boolean) : null;
-    if (!tela && !compartilhado) return;
+    const eq = lerLinkEquip(location.href);   // etiqueta QR de um equipamento: só abre depois de entrar
+    if (!tela && !compartilhado && !eq) return;
     try { history.replaceState(history.state, '', location.pathname); } catch (e) {}
     let n = 0;
     // espera o app terminar de entrar (login e escolha de setor) e chegar no Início
     const tentar = () => {
-      if (acesso.estado === 'ativo' && document.body.dataset.view === 'home') { setTimeout(() => (compartilhado ? receberCompartilhado(compartilhado) : avAbrirTela(tela)), 300); return; }
-      if (++n < 120) setTimeout(tentar, 500);
+      if (acesso.estado === 'ativo' && document.body.dataset.view === 'home') { setTimeout(() => (eq ? abrirEquipPeloQr(eq.pid, eq.eid) : compartilhado ? receberCompartilhado(compartilhado) : avAbrirTela(tela)), 300); return; }
+      if (++n < (eq ? 1200 : 120)) setTimeout(tentar, 500);
     };
     setTimeout(tentar, 800);
   })();
@@ -11899,7 +12045,48 @@
     linhas.push('', 'Total: ' + plural(faltam.length, 'item', 'itens') + '.');
     return { n: faltam.length, txt: linhas.join('\n') };
   }
+  // "Repor no carro": o que saiu do carro na semana. As baixas (OS concluída, Levei e venda que saiu do estoque) vêm dos
+  // movimentos; as peças de OS ainda não concluída (em andamento ou do Levei) já saíram do carro, mas ainda não têm baixa.
+  var esSemana = 0;
+  function reporNoCarro(semana) {
+    const ini = inicioSemana(semana), fim = addDaysISO(ini, 6), m = new Map();
+    const somar = (id, x, q) => { const c = m.get(id) || { descricao: x.descricao || x.produto || 'Peça', codigo: x.codigo || '', unidade: x.unidade || 'un', q: 0 }; c.q = r3(c.q + q); m.set(id, c); };
+    esMovs.forEach(v => { if ((v.tipo === 'os' || v.tipo === 'venda') && v.data >= ini && v.data <= fim) somar(v.itemId, v, -(Number(v.delta) || 0)); });
+    ordensIndice.forEach(o => {
+      if (o.arquivado || o.tecnicoId !== esTec || !osAtiva(o)) return;
+      const dia = statusOS(o) === 'andamento' ? (o.data || '') : (o.atualizadoEm ? isoDeData(new Date(o.atualizadoEm)) : o.data || '');
+      if (dia < ini || dia > fim) return;
+      (o.pecas || []).forEach(p => {
+        if (statusOS(o) !== 'andamento' && !p.levei) return;
+        const id = p.pecaId ? esIdPeca(p.pecaId) : p.catId ? 'c_' + p.catId : 'd:' + normalizarBusca(p.descricao || '');
+        if (Number(p.qtd) > 0) somar(id, p, Number(p.qtd));
+      });
+    });
+    return { ini, fim, itens: [...m.values()].filter(x => x.q > 1e-9).sort((a, b) => a.descricao.localeCompare(b.descricao, 'pt-BR')) };
+  }
+  function pintarRepor() {
+    const r = reporNoCarro(esSemana);
+    document.querySelectorAll('#esp-semana button').forEach(b => { const on = Number(b.dataset.s) === esSemana; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $('esp-texto').value = r.itens.length ? ['Repor no carro', 'Técnico: ' + esNomeTec(), 'Semana: ' + ddmmISO(r.ini) + ' a ' + ddmmISO(r.fim), ''].concat(
+      r.itens.map(x => '• ' + x.descricao + (x.codigo ? ' (cód. ' + x.codigo + ')' : '') + ': ' + qtdTxt(x.q, x.unidade)), ['', 'Total: ' + plural(r.itens.length, 'item', 'itens') + '.']).join('\n') : '';
+    $('esp-texto').hidden = !r.itens.length;
+    $('esp-vazio').hidden = !!r.itens.length;
+    $('esp-vazio').textContent = 'Nada saiu do estoque nesta semana.';
+    $('esp-copiar').disabled = $('esp-whats').disabled = !r.itens.length;
+    $('esp-sub').textContent = r.itens.length ? 'O que saiu do carro de ' + ddmmISO(r.ini) + ' a ' + ddmmISO(r.fim) + ' (Levei e peças das OS).' : '';
+  }
+  $('es-repor').addEventListener('click', () => {
+    esSemana = 0;
+    $('esp-tit').textContent = 'Repor no carro';
+    $('esp-semana').hidden = false;
+    pintarRepor();
+    $('modal-es-pedido').hidden = false;
+  });
+  document.querySelectorAll('#esp-semana button').forEach(b => b.addEventListener('click', () => { esSemana = Number(b.dataset.s); pintarRepor(); }));
   $('es-pedido').addEventListener('click', () => {
+    $('esp-tit').textContent = 'Pedido para a filial';
+    $('esp-semana').hidden = true;
+    $('esp-vazio').textContent = 'Nenhuma peça abaixo do mínimo. Defina a quantidade mínima de cada peça para o pedido sair sozinho.';
     const p = textoPedidoFilial();
     $('esp-texto').value = p.n ? p.txt : '';
     $('esp-texto').hidden = !p.n;
@@ -11912,7 +12099,7 @@
   $('esp-fechar').addEventListener('click', () => { $('modal-es-pedido').hidden = true; });
   $('esp-copiar').addEventListener('click', async () => {
     const t = $('esp-texto').value;
-    try { await navigator.clipboard.writeText(t); avisoRapido('Pedido copiado.'); }
+    try { await navigator.clipboard.writeText(t); avisoRapido('Lista copiada.'); }
     catch (e) { $('esp-texto').select(); avisoRapido('Selecionei o texto: toque em Copiar no menu do celular.'); }
   });
   $('esp-whats').addEventListener('click', () => {
@@ -12186,9 +12373,10 @@
   });
 
   // "Concluir" do rodapé: um toque, sem perguntar de novo. Falta o serviço ou a assinatura? Avisa e não conclui.
-  let osSalvando = false;
-  async function concluirOSDoForm() {
+  let osSalvando = false, osEnviar = false;
+  async function concluirOSDoForm(enviar) {
     if (osSalvando) return;
+    osEnviar = false;
     if (osStatus !== 'andamento') {
       osStatus = 'andamento';
       if (!$('os-tecnico').value && viewerId && tecnicosManut().some(u => u.id === viewerId)) $('os-tecnico').value = viewerId;
@@ -12210,14 +12398,18 @@
     const fimAntes = $('os-hora-fim').value;
     if (!fimAntes && $('os-hora-ini').value && $('visita-data').value === todayISO()) { $('os-hora-fim').value = horaAgora(); pintarTempo(); }
     osStatus = 'concluida';
-    if (await salvarOSDoForm()) return;
+    osEnviar = enviar === true;
+    const ok = await salvarOSDoForm();
+    osEnviar = false;
+    if (ok) return;
     // não salvou (faltou algo): volta como estava
     if ($('modal-visita').hidden) return;
     osStatus = 'andamento';
     $('os-hora-fim').value = fimAntes; pintarTempo();
     pintarFormOS();
   }
-  $('visita-concluir').addEventListener('click', concluirOSDoForm);
+  $('visita-concluir').addEventListener('click', () => concluirOSDoForm(false));
+  $('visita-enviar').addEventListener('click', () => concluirOSDoForm(true));
   $('visita-save').addEventListener('click', () => { salvarOSDoForm(); });
   // devolve true quando gravou
   async function salvarOSDoForm() {
@@ -12311,6 +12503,7 @@
     }
     const prod = produtores.find(x => x.id === pid);
     registrarAtividade(acaoHist, 'os', vid, ((prod && prod.nome) || '') + ' · ' + numOS(payload.numero), OS_STATUS[st]);
+    const gravada = { ...(osBase || {}), ...payload, id: vid };
     editingVisitaId = null;
     osBase = null;
     $('modal-visita').hidden = true;
@@ -12318,6 +12511,7 @@
     renderManutSub();
     osParaDestacar = vid;
     if (limpAviso && abrirCorretiva) setTimeout(() => abrirCorretivaLimp(pid, limpAviso.fora, payload.numero, dataServico), 120);
+    else if (st === 'concluida' && antes !== 'concluida' && osEnviar) enviarOSConcluida(pid, gravada, () => perguntarRetorno(pid, vid, payload, null));
     else if (st === 'concluida' && antes !== 'concluida') setTimeout(() => perguntarRetorno(pid, vid, payload, () => oferecerWhatsOS(pid, vid)), 150);
     return true;
   }
@@ -12773,6 +12967,41 @@
   $('mais-ordens').addEventListener('click', () => abrirOrdens());
   $('mais-chamado').addEventListener('click', () => abrirChamado({}));
   $('mais-tarefas').addEventListener('click', () => abrirEncaminhamentos());
+
+  // ---------- repetir a última OS concluída do produtor ----------
+  // Copia o que é, o serviço e as peças (com o preço de hoje). Mão de obra, fotos, medições e assinatura não vêm.
+  function ultimaOSConcluida(pid) {
+    return osVisiveis().filter(o => o.produtorId === pid && osConcluida(o)).sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.concluidaEm || b.criadoEm || 0) - (a.concluidaEm || a.criadoEm || 0))[0] || null;
+  }
+  async function repetirUltimaOS(pid, voltar) {
+    if (!podeLancar('visitas')) { avisar('Você não tem permissão para lançar ordens de serviço.'); return; }
+    const ult = ultimaOSConcluida(pid);
+    if (!ult) { avisar('Este produtor ainda não tem OS concluída para repetir.'); return; }
+    const [o] = await Promise.all([osCompleta(pid, ult.id).then(x => x || ult), carregarCatalogo()]);
+    if (currentProdutorId !== pid) openProdutor(pid, { aba: 'visitas', voltar: voltar || 'produtores' });
+    else ativarAbaFicha('visitas');
+    manutSub = 'os'; renderManutSub();
+    // espera os equipamentos do produtor, para mostrar o nome de cada um
+    for (let n = 0; n < 20 && (o.equipamentos || []).length && !(equipPid === pid && equipamentosTodos.length); n++) await new Promise(r => setTimeout(r, 100));
+    openVisitaModal(null, { status: 'andamento', tipo: tipoOS(o), categoria: o.categoria || 'ordenha', motivo: o.motivo || '', agendadaPara: todayISO(), componentes: (o.componentesTrocados || []).slice() });
+    if ($('modal-visita').hidden) return;
+    osEquipSel = (o.equipamentos || []).slice();
+    renderOSEquipChips();
+    $('visita-desc').value = o.descricao || '';
+    if (o.revisao && o.revisao.itens) renderRevisaoItens(o.revisao.itens);
+    let semPreco = 0;
+    (o.pecas || []).forEach(p => {
+      const x = catDoLancado(p.catId, p.pecaId, p.descricao), q = Number(p.qtd) > 0 ? Number(p.qtd) : 1;
+      if (!x || x.semPreco) semPreco++;
+      porPecaNaOS(x || { avulsa: true, texto: p.descricao || '' }, q);
+    });
+    renderPecasOS();
+    pintarFormOS();
+    avisoRapido('Copiado da ' + numOS(o.numero) + ' de ' + fmtDate(o.data) + '. Confira antes de salvar.');
+    if (semPreco) avisar(plural(semPreco, 'peça está', 'peças estão') + ' sem preço no catálogo hoje. Confira o preço antes de concluir.');
+  }
+  $('produtor-repetir').addEventListener('click', () => { if (currentProdutorId) repetirUltimaOS(currentProdutorId, fichaVoltarPara); });
+  $('os-repetir').addEventListener('click', () => escolherProdutor('Repetir a última OS de qual produtor?', pid => repetirUltimaOS(pid, 'ordens')));
 
   // ---------- "+ Novo" da barra: Nova OS, Chamado ou Produtor ----------
   // Na ficha de um produtor, a OS e o chamado já saem para ele (sem escolher de novo).
@@ -14282,7 +14511,9 @@
       criadoPor: viewerId || null, criadoEm: Date.now(), comissaoRecebida: false, comissaoRecebidaEm: null, ...extra
     };
   }
-  $('vr-salvar').addEventListener('click', () => {
+  $('vr-salvar').addEventListener('click', () => salvarVendaRapida(false));
+  $('vr-enviar').addEventListener('click', () => salvarVendaRapida(true));
+  function salvarVendaRapida(enviar) {
     if (!vr) return;
     if (!vr.pid || !produtorPorId(vr.pid)) { avisar('Escolha o produtor.'); return; }
     if (!vr.itens.length) { avisar('Adicione pelo menos um produto.'); return; }
@@ -14307,7 +14538,8 @@
     registrarAtividade('criou', 'venda', id, ((p && p.nome) || '') + ' · ' + fmt(registro.valorTotal), o.repeteDe ? 'repetiu o pedido' : 'venda rápida');
     $('modal-vr').hidden = true;
     avisoRapido(numVenda(registro.numero) + ' registrada: ' + fmt(registro.valorTotal) + '.');
-  });
+    if (enviar) enviarVenda({ ...registro, id });
+  }
   // "Mais opções": o formulário completo da venda (pagamento, observação, comissão, preço na mão)
   $('vr-mais-opcoes').addEventListener('click', () => {
     if (!vr) return;
@@ -14707,7 +14939,7 @@
   $('mais-instalar').hidden = instInstalado();
   window.addEventListener('appinstalled', () => { $('mais-instalar').hidden = true; $('modal-instalar').hidden = true; });
   // o aviso de uma vez só: depois que a pessoa entra e chega no Início (no celular, sem o app instalado)
-  var instAbertoPorLink = /[?&](abrir|compartilhado)=/.test(location.search);
+  var instAbertoPorLink = /[?&](abrir|compartilhado|eq)=/.test(location.search);
   (function oferecerInstalarUmaVez() {
     if (instInstalado() || instAbertoPorLink || !(instEhIPhone() || instEhAndroid())) return;
     if (lerLS(INST_VISTO, null)) return;
@@ -15339,6 +15571,7 @@
     formModo = 'venda'; orcEditandoId = null; formAberto = false;
     pintarModoForm();
     abrirOrcamento(id, editou ? orcVoltar : voltar);
+    return id;
   }
 
   // ---------- detalhe ----------
@@ -15519,7 +15752,7 @@
     abrirOrdemax({ tipo: 'conforto', titulo: o.titulo || 'Orçamento', fornecedor: o.fornecedor || '', origem: 'dentro', cliente: nomeDoOrc(o), endereco: '', pagamento: '', obs: '',
       grupos, total: Number(o.total) || 0, validade: 0, _salvo: o, _regId: o.id }, numOrc(o.numero));
   }
-  async function whatsDoOrcamento(o, btn) {
+  async function whatsDoOrcamento(o, btn, abrir) {
     const p = produtoresTodos.find(x => x.id === o.produtorId) || { nome: nomeDoOrc(o) };
     const txt = btn.textContent;
     btn.disabled = true; btn.textContent = 'Gerando PDF…';
@@ -15530,6 +15763,7 @@
         msg: 'Olá' + (primeiro ? ' ' + primeiro : '') + '! Segue o orçamento, no valor de ' + fmt(Number(o.total) || 0) + (o.validoAte ? ', válido até ' + fmtDate(o.validoAte) : '') + '. Qualquer dúvida, estou à disposição.' };
       if (o.situacao === 'rascunho') gravar('update', 'orcamentos/' + o.id, { situacao: 'enviado', atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
       mostrarPdfOS();
+      if (abrir && podeCompartilharPdf()) enviarPdfWhats(true);
     } catch (e) {
       avisar('Não foi possível gerar o PDF: ' + (e && e.message ? e.message : e));
     } finally {
@@ -17373,7 +17607,7 @@
       }
       const nome = 'posto66-' + num.replace(' ', '-').toLowerCase() + '-' + slug(p.nome) + '.pdf';
       const blob = doc.output('blob');
-      osPdfAtual = { blob, nome, v, p };
+      osPdfAtual = { blob, nome, v, p, msg: opts.msg };
       mostrarPdfOS();
       // veio do "Enviar ao produtor pelo WhatsApp" da OS concluída: já abre o compartilhamento do celular
       if (opts.enviar && podeCompartilharPdf()) enviarPdfWhats(true);
@@ -17394,8 +17628,10 @@
       return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [f] }));
     } catch (e) { return false; }
   }
+  var opDepois = null;   // o que fazer quando a pessoa fechar a janela do PDF
   function mostrarPdfOS() {
     const { v, p } = osPdfAtual;
+    opDepois = null;
     $('op-titulo').textContent = osPdfAtual.titulo || 'PDF da ' + numOS(v.numero);
     $('op-sub').textContent = osPdfAtual.sub || (p.nome || '') + ' · ' + OS_STATUS[statusOS(v)];
     const compartilha = podeCompartilharPdf(), w = linkWhatsApp(p.telefone);
@@ -17739,7 +17975,72 @@
     if (ok) gerarPdfOS(v, pid, null, { enviar: true });
   }
   $('op-baixar').addEventListener('click', () => { if (osPdfAtual) baixarArquivo(osPdfAtual.nome, osPdfAtual.blob, 'o PDF'); });
-  $('op-fechar').addEventListener('click', () => { $('modal-os-pdf').hidden = true; });
+  $('op-fechar').addEventListener('click', () => { const f = opDepois; opDepois = null; $('modal-os-pdf').hidden = true; if (f) f(); });
+  // "Concluir e enviar": gera o PDF e já abre o compartilhar; o retorno é perguntado depois de fechar
+  const deQuando = iso => (iso === todayISO() ? 'de hoje' : 'de ' + fmtDate(iso));
+  const olaProdutor = p => 'Olá' + (primeiroNome((p && p.nome) || '') ? ' ' + primeiroNome(p.nome) : '');
+  async function enviarOSConcluida(pid, v, depois) {
+    const p = produtoresTodos.find(x => x.id === pid) || {};
+    try { await gerarPdfOS(v, pid, null, { enviar: true, msg: olaProdutor(p) + ', segue a OS nº ' + String(Number(v.numero) || '').padStart(4, '0') + ' ' + deQuando(v.data) + '.' }); }
+    catch (e) { avisar('A OS foi concluída, mas não consegui gerar o PDF. Use "PDF / WhatsApp" na OS.'); }
+    if (!$('modal-os-pdf').hidden) opDepois = depois; else depois();
+  }
+  // ---------- PDF da venda (só o que o produtor pode ver: produto, quantidade e preço de venda) ----------
+  async function pdfDaVenda(v) {
+    const JsPDF = await carregarJsPDF();
+    const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' }));
+    const p = produtoresTodos.find(x => x.id === v.produtorId) || { nome: v.produtorNome };
+    const W = 210, H = 297, M = 14, VERDE = [11, 107, 58], OURO = [242, 184, 75], TINTA = [22, 34, 27], SUAVE = [90, 106, 96], LINHA = [225, 231, 226];
+    const fonte = (t, e) => { doc.setFont(doc.__fonte || 'helvetica', e || 'normal'); doc.setFontSize(t); }, cor = c => doc.setTextColor(...c);
+    let y;
+    const topo = primeira => {
+      doc.setFillColor(...VERDE); doc.rect(0, 0, W, primeira ? 34 : 11, 'F');
+      doc.setFillColor(...OURO); doc.rect(0, primeira ? 34 : 11, W, 1.2, 'F');
+      if (primeira) {
+        doc.setFillColor(255, 255, 255); doc.roundedRect(M, 8, 46, 17, 3, 3, 'F');
+        try { doc.addImage(logoParaPdf(), 'PNG', M + 2, 10.96, 42, 11.08, 'logo', 'FAST'); } catch (e) {}
+        cor([255, 255, 255]); fonte(18, 'bold'); doc.text('Venda', M + 52, 18);
+        fonte(14, 'bold'); doc.text(pdfTxt(numVenda(v.numero)), W - M, 16, { align: 'right' });
+        fonte(9.5); doc.text(fmtDate(v.data), W - M, 22, { align: 'right' });
+        y = 46;
+      } else y = 20;
+    };
+    topo(true);
+    cor(TINTA); fonte(15, 'bold');
+    doc.splitTextToSize(pdfTxt(p.nome || v.produtorNome || 'Produtor'), W - 2 * M).forEach(l => { doc.text(l, M, y); y += 6.5; });
+    const end = [p.propriedade, p.linha, [p.cidade, p.estado].filter(Boolean).join(' - ')].filter(Boolean).join(' · ');
+    if (end) { fonte(9.8); cor(SUAVE); doc.text(pdfTxt(end), M, y, { maxWidth: W - 2 * M }); y += 6; }
+    y += 4;
+    const cab = () => { fonte(8.5, 'bold'); cor(SUAVE); doc.text('Produto', M, y); doc.text('Qtd', 140, y, { align: 'right' }); doc.text('Unitário', 168, y, { align: 'right' }); doc.text('Valor', W - M, y, { align: 'right' }); doc.setDrawColor(...LINHA); doc.line(M, y + 2, W - M, y + 2); y += 7; };
+    cab();
+    (v.itens || []).forEach(i => {
+      const l = doc.splitTextToSize(pdfTxt(i.produto), 108), q = Number(i.quantidade) || 0, u = Number(i.precoUnit) || 0;
+      if (y + l.length * 4.6 > H - 30) { doc.addPage(); topo(false); cab(); }
+      fonte(10); cor(TINTA);
+      doc.text(fmtQtd(q), 140, y, { align: 'right' }); doc.text(pdfTxt(fmt(u)), 168, y, { align: 'right' }); doc.text(pdfTxt(fmt(r2(q * u))), W - M, y, { align: 'right' });
+      l.forEach(t => { doc.text(t, M, y); y += 4.6; });
+      doc.setDrawColor(...LINHA); doc.line(M, y - 1.6, W - M, y - 1.6); y += 3;
+    });
+    if (y > H - 45) { doc.addPage(); topo(false); }
+    y += 5; fonte(13, 'bold'); cor(VERDE); doc.text('Total', 140, y, { align: 'right' }); doc.text(pdfTxt(fmt(Number(v.valorTotal) || 0)), W - M, y, { align: 'right' });
+    y += 7; fonte(10); cor(SUAVE); if (PAGAMENTOS[v.pagamento]) doc.text(pdfTxt('Pagamento: ' + PAGAMENTOS[v.pagamento]), W - M, y, { align: 'right' });
+    // a observação da venda é interna: não vai para o produtor
+    fonte(8); cor(SUAVE); doc.text(pdfTxt('Auriverde Posto 66 · gerado em ' + new Date().toLocaleDateString('pt-BR')), M, H - 6.5);
+    return { blob: doc.output('blob'), p };
+  }
+  async function enviarVenda(v, btn) {
+    const txt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Gerando PDF…'; }
+    try {
+      const { blob, p } = await pdfDaVenda(v);
+      osPdfAtual = { blob, nome: nomeArquivoDemo('venda-' + slug(p.nome || 'produtor') + '-' + v.data + '.pdf'), v: { numero: v.numero }, p, titulo: numVenda(v.numero), sub: (p.nome || '') + ' · ' + fmt(Number(v.valorTotal) || 0),
+        msg: olaProdutor(p) + ', segue a ' + numVenda(v.numero).replace('Venda', 'venda') + ' ' + deQuando(v.data) + ', no total de ' + fmt(Number(v.valorTotal) || 0) + '.' };
+      mostrarPdfOS();
+      if (podeCompartilharPdf()) enviarPdfWhats(true);
+    } catch (e) { avisar('A venda está salva, mas não consegui gerar o PDF. Verifique a internet e tente de novo.'); }
+    finally { if (btn) { btn.disabled = false; btn.textContent = txt; } }
+  }
+  $('vd-whats').addEventListener('click', () => { const v = vendas.find(x => x.id === vendaAbertaId); if (v) enviarVenda(v, $('vd-whats')); });
 
   // ---------- backup: equipamentos e catálogo de peças ----------
   BACKUP_EXTRA.push(async (abas, porProdutor, comProdutor) => {
@@ -21237,6 +21538,78 @@
   new MutationObserver(pintarFilaCurta).observe($('offline-note'), { attributes: true, attributeFilter: ['hidden'] });
   new MutationObserver(pintarFilaCurta).observe($('fila-texto'), { childList: true, characterData: true, subtree: true });
 
+  // ---------- busca única (a lupa do topo): produtor, cidade ou linha, nº de OS ou venda e peça ----------
+  const BT_MAX = 6;
+  function buscarTudo(texto) {
+    const t = normalizarBusca(texto).trim(), termos = t.split(/\s+/).filter(Boolean), num = Number((/^(?:os|venda|orcamento|n|no|nº)?\s*[nº°#.]*\s*(\d{1,6})$/.exec(t) || [])[1]) || 0;
+    const g = [];
+    if (!t) return g;
+    const soOs = /^os\b/.test(t), soVenda = /^venda\b/.test(t);
+    const bate = s => termos.every(x => s.includes(x));
+    if (podeVer('produtores')) {
+      const l = produtores.filter(p => bate(normalizarBusca([p.nome, p.propriedade, p.matricula].filter(Boolean).join(' '))));
+      g.push(['Produtores', l.length, l.slice(0, BT_MAX).map(p => ({ tit: p.nome || 'Produtor', sub: localDoProdutor(p), ic: 'user', ir: () => openProdutor(p.id, { voltar: voltarDaTelaAtual() }) }))]);
+      const loc = new Map();
+      produtores.forEach(p => [['Linha', p.linha], ['Cidade', p.cidade]].forEach(([r, v]) => {
+        const nome = String(v || '').trim(), k = r + normalizarBusca(nome);
+        if (!nome || !bate(normalizarBusca(nome))) return;
+        const c = loc.get(k) || { r, nome, n: 0 }; c.n++; loc.set(k, c);
+      }));
+      const lc = [...loc.values()].sort((a, b) => b.n - a.n);
+      g.push(['Cidades e linhas', lc.length, lc.slice(0, BT_MAX).map(c => ({ tit: c.nome, sub: c.r + ' · ' + plural(c.n, 'produtor', 'produtores'), ic: 'map-pin',
+        ir: () => { showView('produtores'); $('produtor-busca').value = c.nome; $('produtor-busca').dispatchEvent(new Event('input', { bubbles: true })); } }))]);
+    }
+    if (podeVer('visitas') && !soVenda) {
+      const l = osVisiveis().filter(o => num ? Number(o.numero) === num : t.length > 2 && bate(normalizarBusca([o.produtorNome, o.motivo, o.defeito, o.descricao].filter(Boolean).join(' '))))
+        .sort((a, b) => dataRefOS(b).localeCompare(dataRefOS(a)));
+      g.push(['Ordens de serviço', l.length, l.slice(0, BT_MAX).map(o => ({ tit: numOS(o.numero) + ' · ' + (o.produtorNome || 'Produtor'), sub: [OS_STATUS[statusOS(o)], fmtDate(dataRefOS(o)), o.motivo || o.descricao].filter(Boolean).join(' · '), ic: 'wrench', ir: () => abrirOSDoIndice(o, voltarDaTelaAtual()) }))]);
+    }
+    if (podeVer('vendas') && !soOs) {
+      const l = vendas.filter(v => num ? Number(v.numero) === num : t.length > 2 && bate(normalizarBusca(nomeProdutorDaVenda(v)))).sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+      g.push(['Vendas', l.length, l.slice(0, BT_MAX).map(v => ({ tit: numVenda(v.numero) + ' · ' + nomeProdutorDaVenda(v), sub: fmtDate(v.data) + ' · ' + fmt(v.valorTotal), ic: 'shopping-cart', ir: () => abrirVendaDetalhe(v.id, 'vendas') }))]);
+    }
+    if (catCache && t.length > 1 && !soOs && !soVenda) {
+      const l = buscarCatalogo({ texto });
+      g.push(['Peças', l.length, l.slice(0, BT_MAX).map(x => ({ tit: x.descricao, sub: [x.codigo, x.marca, x.semPreco ? 'preço a definir' : fmt(precoVendaDoItem(x))].filter(Boolean).join(' · '), ic: 'package', ir: async () => {
+        if (!podeLancar('vendas')) return;
+        if (await abrirDialogo(nomeItemCatalogo(x) + '\n\n' + (x.semPreco ? 'Preço a definir.' : 'Preço de venda: ' + fmt(precoVendaDoItem(x))), { ok: 'Vender', cancelar: 'Fechar' })) {
+          abrirVendaRapida({}); porItemNaVendaRapida(x, 1); pintarVendaRapida();
+        }
+      } }))]);
+    }
+    return g.filter(([, n]) => n);
+  }
+  function pintarBusca() {
+    const box = $('bt-res'), texto = $('bt-busca').value;
+    const g = buscarTudo(texto);
+    box.innerHTML = '';
+    g.forEach(([nome, n, l]) => {
+      const h = document.createElement('div'); h.className = 'ct-sec'; h.textContent = nome + ' (' + n + ')'; box.appendChild(h);
+      l.forEach(x => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'pe-item bt-item';
+        b.innerHTML = iconeHtml(x.ic) + '<span class="pe-item-txt"><span class="pe-item-desc"></span><span class="pe-item-cod"></span></span>';
+        b.querySelector('.pe-item-desc').textContent = x.tit;
+        b.querySelector('.pe-item-cod').textContent = x.sub || '';
+        b.addEventListener('click', () => { $('modal-busca').hidden = true; x.ir(); });
+        box.appendChild(b);
+      });
+      if (n > l.length) { const d = document.createElement('div'); d.className = 'campo-dica'; d.textContent = 'Mostrando ' + l.length + ' de ' + n + '. Escreva mais para achar o resto.'; box.appendChild(d); }
+    });
+    if (!g.length) { const v = document.createElement('div'); v.className = 'picker-vazio'; v.textContent = texto.trim() ? 'Nada encontrado.' : 'Produtor, cidade ou linha, nº da OS ou da venda, peça…'; box.appendChild(v); }
+  }
+  function abrirBusca() {
+    if (acesso.estado !== 'ativo') return;
+    $('bt-busca').value = '';
+    pintarBusca();
+    $('modal-busca').hidden = false;
+    setTimeout(() => $('bt-busca').focus(), 60);
+    carregarCatalogo().then(() => { if (!$('modal-busca').hidden) pintarBusca(); }).catch(() => {});
+  }
+  document.querySelectorAll('.abrir-busca').forEach(b => b.addEventListener('click', abrirBusca));
+  $('bt-busca').addEventListener('input', pintarBusca);
+  $('bt-fechar').addEventListener('click', () => { $('modal-busca').hidden = true; });
+
   // ---------- Início: indicadores e atalhos ----------
   // No máximo 3 números no topo. As tarefas já aparecem no contador da aba "Tarefas",
   // e o Limp fora só aparece (como aviso na lista) quando existe.
@@ -21275,6 +21648,7 @@
     const cand = [
       { nome: 'Preventiva', ic: 'calendar-check', cor: 'var(--s-manutencao)', ok: podeVer('visitas') && atividadeAtual === 'leite', fn: () => { pvFiltro = 'proximas'; abrirPreventivas('home'); } },
       { nome: 'Rota do dia', ic: 'route', cor: 'var(--accent-txt)', ok: podeVer('produtores'), fn: () => abrirRota() },
+      { nome: 'Ler QR', ic: 'qr-code', cor: 'var(--s-manutencao)', ok: podeVer('visitas') && podeLerQr(), fn: () => abrirLeitorQr() },
       // Vendas virou aba da barra: no lugar, a lista de produtores (que saiu da barra)
       { nome: 'Produtores', ic: 'users', cor: 'var(--s-comercial)', ok: podeVer('produtores'), fn: () => showView('produtores') },
       { nome: 'Qualidade', ic: 'milk', cor: 'var(--s-qualidade)', ok: !setoresNaTela && podeVerSetor('qualidade'), fn: () => abrirSetor('qualidade') },

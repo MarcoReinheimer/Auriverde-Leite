@@ -39,3 +39,5 @@ export async function escolherProdutor(page, busca, lista, nome) {
 }
 // a janela que a pessoa está vendo de verdade no meio da tela
 export const janelaPorCima = page => page.evaluate(() => { const e = document.elementFromPoint(innerWidth / 2, innerHeight * 0.6); const m = e && e.closest('.modal-backdrop'); return m ? m.id : ''; });
+// o gerador de PDF vem da internet no app; nos testes, da pasta node_modules
+export const jsPDF = page => page.route('**/jspdf.umd.min.js', r => r.fulfill({ path: 'node_modules/jspdf/dist/jspdf.umd.min.js', contentType: 'text/javascript' }));

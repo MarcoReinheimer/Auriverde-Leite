@@ -26,6 +26,7 @@ App instalável (PWA) hospedado no GitHub Pages, com banco compartilhado no Supa
 | `fontes/` | fonte IBM Plex Sans da tela (`.woff2`) e do PDF (`.ttf`, baixada só ao gerar PDF) |
 | `.github/workflows/backup.yml`, `scripts/` | backup semanal do banco e como restaurar (ver "Backup automático") |
 | `supabase/fotos-storage.sql` | bucket das fotos e regras de acesso (ver "Fotos no Storage") |
+| `lib/` | bibliotecas do QR: fazer (`qrcode.min.js`) e ler (`jsQR.min.js`) |
 | `tests/`, `playwright.config.mjs` | testes automáticos (ver "Testes") |
 | `.github/workflows/manter-supabase.yml` | tarefa diária que não deixa o Supabase pausar (ver abaixo) |
 | `emails-supabase.md` | e-mails do login em português (confirmação de cadastro e troca de senha), para colar no Supabase |
@@ -36,7 +37,7 @@ Ao trocar um arquivo de `img/` ou `fontes/`, aumente a `VERSAO` no `sw.js`: esse
 
 ## Testes
 `npm install` (só na primeira vez) e depois `npm test`. Os testes abrem o app de verdade no Chrome, em modo demonstração e sem Supabase,
-no celular (390×844) e no tablet (820×1180). Usam o Chrome instalado ou o Chromium do Playwright (`npx playwright install chromium`).
+no celular (390×844), no tablet (820×1180) e no notebook (1366×768). Usam o Chrome instalado ou o Chromium do Playwright (`npx playwright install chromium`).
 Rode `npm run build` antes: os testes usam o `app.min.js`. Os preços de `tests/tabelas-de-teste.json` são inventados (o repositório é público).
 
 ## Mudou o código? Gere as versões compactadas
@@ -66,6 +67,13 @@ localStorage e só apaga depois de conferir. Em **Mais → Sobre** aparece o esp
 Rode `supabase/fotos-storage.sql` uma vez no SQL Editor. Enquanto não rodar, as fotos continuam indo para o banco, como antes.
 Depois, em **Administração → Fotos**, "Mover fotos para o Storage" passa as antigas (confere cada uma antes de tirar do banco) e "Desfazer" volta.
 O espaço do banco só diminui de verdade depois de um `vacuum full public.docs;` no SQL Editor, com ninguém usando o app.
+
+## Dia a dia do técnico
+- **Kits de peças**: Administração → Kits de peças (`config/kitsPecas`). O kit não guarda preço. Os 3 exemplos do Leite têm só o nome: escolha a peça do catálogo em cada um.
+- **Km pelo GPS**: cada técnico liga em "Mais detalhes" da OS, no próprio aparelho. É a linha reta × 1,3 desde o ponto anterior do dia; a posição fica só no aparelho.
+- **QR no equipamento**: ficha do equipamento → Etiqueta QR. O QR leva só o endereço do app e os códigos (`./?eq=<produtor>/<equipamento>`) e pede login.
+  As bibliotecas do QR estão em `lib/` (licenças em `lib/LICENCAS.txt`).
+- **Repor no carro**: Mais → Meu estoque. Soma o que saiu na semana (Levei, peças das OS e vendas que saíram do estoque).
 
 ## Backup automático
 A tarefa **Backup semanal do banco** (aba **Actions**) roda todo domingo às 03:20 e guarda por 90 dias a tabela `docs`, sem as fotos.
