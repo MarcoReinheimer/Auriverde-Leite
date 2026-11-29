@@ -75,6 +75,12 @@ O espaço do banco só diminui de verdade depois de um `vacuum full public.docs;
   As bibliotecas do QR estão em `lib/` (licenças em `lib/LICENCAS.txt`).
 - **Repor no carro**: Mais → Meu estoque. Soma o que saiu na semana (Levei, peças das OS e vendas que saíram do estoque).
 
+## Etiquetas (adesivos de revisão com QR)
+- O QR abre `./?q=AV0037`. A ligação fica em `etiquetas/AV-0037` (`produtorId`, `equipamentoId`, `ligadaPor`, `ligadaEm`). Trocada, a antiga guarda `trocadaPor`.
+- Sem login, a página mostra só a logo, o número e o pedido pelo WhatsApp (`claude-supabase.js`).
+- Os contatos e o último número impresso ficam em `config/etiquetas` (Administração → Etiquetas).
+- Regras do banco: `supabase/etiquetas.sql`. Sem elas, a página sem login usa os contatos que vêm no app e a trava contra ligar duas vezes fica só na tela.
+
 ## Backup automático
 A tarefa **Backup semanal do banco** (aba **Actions**) roda todo domingo às 03:20 e guarda por 90 dias a tabela `docs`, sem as fotos.
 O repositório é público, então o arquivo sai cifrado. Cadastre em **Settings → Secrets and variables → Actions → New repository secret**:

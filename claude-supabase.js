@@ -62,6 +62,15 @@
   // nela, uma busca presa na internet não pode segurar as próximas
   const comPrazoTv = (p) => (!MODO_TV ? p : Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('demorou demais')), 30000))]));
 
+  // Adesivo de revisão (./?q=AV0037). Sem login mostra só o número e o pedido de manutenção pelo WhatsApp: nada do sistema.
+  const ETQ = (() => {
+    const m = /[?&]q=AV-?(\d{1,6})(?=&|$)/i.exec(location.search);
+    return m && Number(m[1]) > 0 && !MODO_TV ? 'AV-' + String(Number(m[1])).padStart(4, '0') : '';
+  })();
+  // os mesmos números de antes da primeira mudança em Administração → Etiquetas
+  const ETQ_CONTATOS = [{ nome: 'Marco', fone: '49999426835' }, { nome: 'Neudir', fone: '49991870269' }];
+  let etqEntrar = false;   // tocou em "Sou técnico: entrar"
+
   // ================= login =================
   let sessao = null;
   let resolverSessao;
@@ -69,6 +78,7 @@
   let emRecuperacao = /type=recovery/.test(location.hash);
 
   function aoTerSessao(s) {
+    fecharPaginaEtiqueta();
     if (sessao) { sessao = s; return; }
     sessao = s;
     // fora do aviso do login: chamadas ao Supabase dentro dele podem travar
@@ -142,6 +152,17 @@
   #av-login.av-tv[hidden]{display:none}
   #av-login.av-tv .av-topo,#av-login.av-tv .av-box{display:none}
   #av-login .av-desc{display:none}
+  #av-login .av-etq{display:none}
+  #av-login.av-etq-on{padding:0}
+  #av-login.av-etq-on .av-topo,#av-login.av-etq-on .av-box{display:none}
+  #av-login.av-etq-on .av-etq{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;width:100%;max-width:440px;min-height:100%;margin:0 auto;padding:calc(env(safe-area-inset-top,0px) + 24px) 20px 24px;text-align:center}
+  #av-login .av-etq img{width:220px;max-width:70%;padding:10px 14px;border-radius:12px;background:#fff}
+  #av-login .av-etq-num{font-size:26px;font-weight:700;line-height:1.2}
+  #av-login .av-etq-btn{box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-height:68px;padding:14px 16px;border:none;border-radius:16px;background:#007A3D;color:#fff;font:inherit;font-size:20px;font-weight:700;line-height:1.25;text-decoration:none;cursor:pointer}
+  #av-login .av-etq-op{display:flex;flex-direction:column;gap:12px;width:100%}
+  #av-login .av-etq-op[hidden]{display:none}
+  #av-login .av-etq-op .av-etq-btn{min-height:58px;background:var(--surface,#fff);color:var(--accent-txt,#007A3D);border:2px solid #007A3D}
+  html.etq-publica body>*:not(#av-login){display:none!important}
   html.modo-tv #av-login [data-ir="criar"]{display:none}
   #av-login.av-tv .av-desc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.5vh;padding:4vw;text-align:center}
   #av-login .av-desc-tit{font-size:6vw;font-weight:700;line-height:1.1}
@@ -280,8 +301,77 @@
     clearTimeout(tvVolta);
     if (MODO_TV && tvForm) tvVolta = setTimeout(() => { tvForm = false; if (!sessao) mostrarLogin('entrar'); }, 180000);
   }
+  // ---------- página do adesivo, sem login ----------
+  function fecharPaginaEtiqueta() {
+    document.documentElement.classList.remove('etq-publica');
+    if (caixa) { caixa.classList.remove('av-etq-on'); const p = caixa.querySelector('.av-etq'); if (p) p.remove(); }
+  }
+  async function contatosEtiqueta() {
+    try {
+      const { data, error } = await sb.rpc('etiqueta_contatos');
+      const l = !error && Array.isArray(data) ? data.filter((c) => c && /^\d{10,11}$/.test(String(c.fone))) : [];
+      if (l.length) return l;
+    } catch (e) {}
+    return null;
+  }
+  function mostrarPaginaEtiqueta() {
+    montar();
+    document.documentElement.classList.add('etq-publica');
+    caixa.hidden = false;
+    caixa.classList.remove('av-tv');
+    caixa.classList.add('av-etq-on');
+    if (caixa.querySelector('.av-etq')) return;
+    const pag = document.createElement('div');
+    pag.className = 'av-etq';
+    const logo = document.createElement('img');
+    logo.src = 'img/logo.png';
+    logo.alt = 'Auriverde Posto 66';
+    const num = document.createElement('div');
+    num.className = 'av-etq-num';
+    num.textContent = 'Etiqueta ' + ETQ;
+    const area = document.createElement('div');
+    area.className = 'av-etq-op';
+    const entrar = document.createElement('button');
+    entrar.type = 'button';
+    entrar.className = 'av-link';
+    entrar.textContent = 'Sou técnico: entrar';
+    entrar.addEventListener('click', () => { etqEntrar = true; mostrarLogin('entrar'); });
+    const link = (c) => 'https://wa.me/55' + c.fone + '?text=' + encodeURIComponent('Olá, preciso de manutenção. Etiqueta ' + ETQ + '.');
+    const botao = (texto, c) => {
+      const a = document.createElement('a');
+      a.className = 'av-etq-btn';
+      a.href = link(c);
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = texto;
+      return a;
+    };
+    // com mais de um técnico, o botão grande pergunta com quem falar
+    const pintar = (l) => {
+      area.innerHTML = '';
+      if (l.length === 1) { area.appendChild(botao('Pedir manutenção pelo WhatsApp', l[0])); return; }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'av-etq-btn';
+      b.style.cssText = 'background:#007A3D;color:#fff;min-height:68px';
+      b.textContent = 'Pedir manutenção pelo WhatsApp';
+      const op = document.createElement('div');
+      op.className = 'av-etq-op';
+      op.hidden = true;
+      l.forEach((c) => op.appendChild(botao('Falar com ' + (c.nome || 'o técnico'), c)));
+      b.setAttribute('aria-expanded', 'false');
+      b.addEventListener('click', () => { op.hidden = !op.hidden; b.setAttribute('aria-expanded', String(!op.hidden)); });
+      area.append(b, op);
+    };
+    pintar(ETQ_CONTATOS);
+    contatosEtiqueta().then((l) => { if (l && JSON.stringify(l.map((c) => [c.nome, c.fone])) !== JSON.stringify(ETQ_CONTATOS.map((c) => [c.nome, c.fone]))) pintar(l); });
+    pag.append(logo, num, area, entrar);
+    caixa.appendChild(pag);
+  }
   function mostrarLogin(tela) {
     const pronto = () => {
+      if (ETQ && tela === 'entrar' && !etqEntrar) { mostrarPaginaEtiqueta(); return; }
+      fecharPaginaEtiqueta();
       if (MODO_TV && tela === 'entrar' && !tvForm) { mostrarDesconectada(); return; }
       montar();
       caixa.classList.remove('av-tv');

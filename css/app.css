@@ -3933,3 +3933,37 @@
   @media (max-width: 480px) { html.modo-cliente .topo-busca { display: none; } }
   .es-acoes #es-repor { grid-column: 1 / -1; }
   #bt-busca { width: 100%; }
+
+  /* etiquetas (adesivos de revisão com QR) */
+  .check-mais { flex-basis: 100%; }
+  .check-mais > summary { min-height: 44px; display: flex; align-items: center; color: var(--accent-txt); font-weight: 600; cursor: pointer; }
+  .eqv-revs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+  .eqv-revs > .leite-ficha-sub { grid-column: 1 / -1; }
+  .eqv-rev { display: flex; flex-direction: column; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--raio-p); }
+  .eqv-rev span { font-size: 13px; color: var(--ink-soft); }
+  .eqv-rev b { font-size: 18px; }
+  .eqv-rev.vencida b { color: var(--tax); }
+  .etq-eq { display: flex; flex-direction: column; width: 100%; min-height: 48px; justify-content: center; padding: 8px 12px; margin-bottom: 8px; border: 1.5px solid var(--line); border-radius: var(--raio-p); background: var(--surface); color: var(--ink); font: inherit; text-align: left; }
+  .etq-eq.on { border-color: var(--accent); background: var(--accent-suave); }
+  .etq-eq-nome { font-weight: 600; }
+  .etq-eq-sub, .etq-info { font-size: 13px; color: var(--ink-soft); }
+  .etq-eq-sub:empty { display: none; }
+  .etq-linha { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+  .etq-linha.trocada { opacity: 0.65; }
+  .etq-abrir { flex: 1; min-width: 0; min-height: 48px; display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: baseline; padding: 8px 0; border: none; background: none; color: var(--ink); font: inherit; text-align: left; }
+  .etq-info { grid-column: 2; }
+  .etq-par, .etq-contato { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; align-items: end; }
+  .etq-par { margin-top: 12px; }
+  .etq-par .field { margin: 0; }
+  .etq-contato { grid-template-columns: 2fr 3fr; }
+  .etq-contato input { min-width: 0; width: 100%; }
+  #adm-etq-contatos { margin-top: 10px; }
+  .eqv-botoes #eqv-registrar { grid-column: 1 / -1; order: -1; }
+  .eqv-botoes #eqv-trocar { grid-column: 1 / -1; }
+  .os-agenda-acoes #os-sugerir { grid-column: 1 / -1; }
+  .rv-sheet { text-align: center; }
+  .rv-bloco { padding: 14px; margin-top: 12px; border: 1.5px solid var(--line); border-radius: var(--raio); }
+  .rv-bloco span { display: block; font-size: 15px; color: var(--ink-soft); text-transform: uppercase; }
+  .rv-bloco b { display: block; font-size: 34px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .rv-bloco.rv-prox { border-color: var(--accent); background: var(--accent-suave); }
+  .rv-bloco.rv-prox b { font-size: 44px; color: var(--accent-txt); }

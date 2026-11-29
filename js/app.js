@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.29.1';
+  const APP_VERSAO = '2026.11.29.2';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -320,7 +320,7 @@
   // Administrador. Fica ligado neste aparelho até segurar o olho do topo por 2 segundos. Só muda o que aparece: nada do que é gravado.
   const CLIENTE_KEY = 'auriverde_modo_cliente';
   let modoCliente = !MODO_TV && (() => { try { return localStorage.getItem(CLIENTE_KEY) === '1'; } catch (e) { return false; } })();
-  const DEMO_COLECOES = ['produtores', 'ordens', 'encaminhamentos', 'vendas', 'calculos', 'sistema', 'atividades', 'estoque', 'orcamentos', 'avisos', 'avisos-tecnicos', 'anotacoes', 'agenda-tokens'];
+  const DEMO_COLECOES = ['produtores', 'ordens', 'encaminhamentos', 'vendas', 'calculos', 'sistema', 'atividades', 'estoque', 'orcamentos', 'avisos', 'avisos-tecnicos', 'anotacoes', 'agenda-tokens', 'etiquetas'];
   function caminhoFisico(c) {
     if (!DEMO_ATIVO) return c;
     const i = c.indexOf('/'), raiz = i < 0 ? c : c.slice(0, i);
@@ -623,6 +623,10 @@
       avisar('Para aprovar pessoas e mudar acessos você também precisa ser Editor no botão Compartilhar do app. A mudança não foi salva.');
       return;
     }
+    if (op.caminho.startsWith('etiquetas/')) {
+      avisar('A etiqueta ' + idDe(op.caminho) + ' não foi ligada: ela já estava ligada em outro equipamento. Leia o QR de novo para ver em qual.');
+      return;
+    }
     if (op.caminho.startsWith('config/')) {
       avisar('Só quem é Editor do app pode alterar as configurações. A mudança não foi salva.');
       return;
@@ -854,6 +858,7 @@
     assinar('vendas', l => { vendasTodas = l; vendas = escoparVendas(l); aoMudarVendas(); renderResumoHome(); }, (a, b) => (b.data || '').localeCompare(a.data || ''));
     assinar('orcamentos', l => { orcamentosTodos = l; aoMudarOrcamentos(); });
     assinar('anotacoes', l => { anotacoesTodas = l; renderListaAnotacoes(); });
+    assinar('etiquetas', l => { etiquetas = l; aoMudarEtiquetas(); });
     assinar('config', l => aplicarConfig(l));
     iniciarEncaminhamentos();
     iniciarOrdens();
@@ -878,6 +883,7 @@
     try { aplicarTiposPeca(docs.find(d => d.id === 'tiposPeca')); } catch (e) {}
     try { aplicarEquipVenda(docs.find(d => d.id === 'equipVenda')); } catch (e) {}
     try { aplicarKits(docs.find(d => d.id === 'kitsPecas')); } catch (e) {}
+    try { aplicarEtqCfg(docs.find(d => d.id === 'etiquetas')); } catch (e) {}
     try { const ea = docs.find(d => d.id === 'equipAntigos'); equipAntigosFeitos = (ea && ea.feitos) || {}; } catch (e) {}
     const antigo = docs.find(d => d.id === 'vendas') || {};   // versão anterior guardava só a comissão aqui
     const geral = docs.find(d => d.id === 'geral') || {};
@@ -2456,12 +2462,24 @@
     { id: 'funcionamentoGeral', label: 'Funcionamento geral', grupo: 'geral' },
     { id: 'outros', label: 'Outros', grupo: 'geral' }
   ];
+  // os 13 itens do adesivo de revisão, na ordem do adesivo (os nomes são os mesmos); os outros ficam em "Mais itens"
+  const ADESIVO_ITENS = ['teteiras', 'pulsadores', 'mangueiraLeite', 'mangueiraVacuoPrincipal', 'mangueiraVacuoDupla', 'coletor', 'reguladoraVacuo', 'oleoBomba', 'regulagemPulsadores', 'regulagemMaquina', 'limpezaGeral', 'funcionamentoGeral', 'outros'];
   function renderRevisaoItens(checked) {
-    const container = $('revisao-itens');
-    container.innerHTML = '';
+    const raiz = $('revisao-itens');
+    raiz.innerHTML = '';
+    const mais = document.createElement('details');
+    mais.className = 'check-mais';
+    mais.innerHTML = '<summary>Mais itens (fora do adesivo)</summary><div class="check-chips"></div>';
+    const tit = document.createElement('div');
+    tit.className = 'check-grupo';
+    tit.textContent = 'Itens do adesivo de revisão';
+    raiz.appendChild(tit);
+    const extras = REVISAO_ITENS.filter(i => !ADESIVO_ITENS.includes(i.id));
+    mais.open = extras.some(i => checked && checked[i.id]);
     let grupo = null;
-    REVISAO_ITENS.forEach(item => {
-      if (item.grupo !== grupo) {
+    ADESIVO_ITENS.map(id => REVISAO_ITENS.find(i => i.id === id)).concat(extras).forEach(item => {
+      const doAdesivo = ADESIVO_ITENS.includes(item.id), container = doAdesivo ? raiz : mais.lastChild;
+      if (!doAdesivo && item.grupo !== grupo) {
         grupo = item.grupo;
         const t = document.createElement('div');
         t.className = 'check-grupo';
@@ -2484,6 +2502,7 @@
       });
       container.appendChild(chip);
     });
+    raiz.appendChild(mais);
   }
   function readRevisaoItens() {
     const out = {};
@@ -3189,7 +3208,7 @@
       const novo = document.createElement('div');
       novo.className = 'picker-item novo';
       novo.dataset.perm = 'produtores:2';
-      novo.textContent = '+ Novo produtor' + (sugerir ? ': "' + texto + '"' : '');
+      novo.textContent = (cfg.novo || '+ Novo produtor') + (sugerir ? ': "' + texto + '"' : '');
       novo.addEventListener('mousedown', e => e.preventDefault());
       novo.addEventListener('click', () => {
         fechar();
@@ -7440,7 +7459,7 @@
     resolveu: 'resolveu', iniciou: 'começou a atender', reabriu: 'reabriu', concluiu: 'concluiu', agendou: 'agendou', cancelou: 'cancelou', abriu: 'abriu', migrou: 'converteu', mudou: 'mudou' };
   const ALVOS = { produtor: 'o produtor', venda: 'a venda', orcamento: 'o orçamento', visita: 'a visita', configuracoes: 'as configurações', planilha: 'uma planilha de produtores',
     encaminhamento: 'o encaminhamento', nutricao: 'a avaliação de nutrição', atendimento: 'o atendimento veterinário', animal: 'o animal', sanidade: 'o registro de sanidade', reproducao: 'o registro de reprodução', coleta: 'a coleta de qualidade', acao: 'a ação do plano',
-    os: 'a OS', equipamento: 'o equipamento', peca: 'a peça do catálogo', modulos: 'os módulos ativos', visitasantigas: 'as visitas antigas em OS', lote: 'o lote', dieta: 'a dieta do lote', preventiva: 'o plano preventivo de', estoque: 'o estoque de' };
+    os: 'a OS', equipamento: 'o equipamento', etiqueta: 'a etiqueta', peca: 'a peça do catálogo', modulos: 'os módulos ativos', visitasantigas: 'as visitas antigas em OS', lote: 'o lote', dieta: 'a dieta do lote', preventiva: 'o plano preventivo de', estoque: 'o estoque de' };
   let atividadesToken = 0;
   async function carregarAtividades() {
     const token = ++atividadesToken;
@@ -10644,8 +10663,10 @@
     document.querySelectorAll('#eq-situacao button').forEach(b => b.classList.toggle('active', b.dataset.s === eqSituacao));
   }
   document.querySelectorAll('#eq-situacao button').forEach(b => b.addEventListener('click', () => { eqSituacao = b.dataset.s; pintarSituacaoEquip(); }));
+  var eqAoSalvar = null;   // quem pediu o equipamento novo (a etiqueta) continua daqui
   function abrirEquipForm(e, tipoInicial) {
     if (!podeLancar('visitas') || !currentProdutorId) return;
+    eqAoSalvar = null;
     eqEditandoId = e ? e.id : null;
     $('eq-titulo').textContent = e ? 'Editar equipamento' : 'Novo equipamento';
     // tipos de equipamento só das atividades do produtor (Leite: ordenhadeira…; Aves/Suínos: comedouro…)
@@ -10673,7 +10694,7 @@
     $('modal-equip').querySelector('.modal-sheet').scrollTop = 0;
   }
   $('add-equip-btn').addEventListener('click', () => abrirEquipForm(null));
-  $('eq-cancelar').addEventListener('click', () => { $('modal-equip').hidden = true; fotoCtx = FOTO_CTX_VISITA; });
+  $('eq-cancelar').addEventListener('click', () => { eqAoSalvar = null; $('modal-equip').hidden = true; fotoCtx = FOTO_CTX_VISITA; });
   $('eq-salvar').addEventListener('click', () => {
     const pid = currentProdutorId;
     if (!pid) return;
@@ -10702,6 +10723,7 @@
     fotoCtx = FOTO_CTX_VISITA;
     manutSub = 'equip';
     renderManutSub();
+    if (eqAoSalvar) { const f = eqAoSalvar; eqAoSalvar = null; f(id); }
   });
 
   // ficha do equipamento + histórico
@@ -10739,7 +10761,8 @@
     const dados = $('eqv-dados');
     dados.innerHTML = '';
     const g = textoGarantia(e);
-    [['Tipo', e.tipo === 'outro' ? 'Outro' : (EQ_TIPOS[e.tipo] || {}).nome], ...extrasTexto(e), ['Marca', e.marca], ['Modelo', e.modelo], ['Nº de série', e.serie],
+    const etq = etqDoEquip(e.id), deOrdenha = categoriaDoEquip(e) === 'ordenha';
+    [['Etiqueta', etq ? etq.id : ''], ['Tipo', e.tipo === 'outro' ? 'Outro' : (EQ_TIPOS[e.tipo] || {}).nome], ...extrasTexto(e), ['Marca', e.marca], ['Modelo', e.modelo], ['Nº de série', e.serie],
       ['Instalação', e.instalacao ? fmtDate(e.instalacao) : ''], ['Garantia', g ? g.txt.replace('Garantia ', '') : ''], ['Observações', e.obs]]
       .filter(([, v]) => v != null && String(v).trim() !== '')
       .forEach(([r, v]) => {
@@ -10753,10 +10776,31 @@
     integEquipVerExtra(e, dados);
     const pode = podeLancar('visitas');
     $('eqv-editar').hidden = !pode;
+    $('eqv-registrar').hidden = !deOrdenha;
+    $('eqv-trocar').hidden = !etq || !ehAdmin();
     $('eqv-remover').hidden = !podeEditarRegistro('visitas', e.criadoPor);
     $('eqv-remover').textContent = ehAdmin() ? 'Excluir' : 'Arquivar';
     // histórico
     const hist = osDoEquipamento(e.id);
+    const boxRev = $('eqv-revisao'), ult = ultimaRevisaoDe(hist), ultProd = ult ? null : ultimaRevisaoDe(visitas);
+    boxRev.innerHTML = '';
+    boxRev.hidden = !deOrdenha && !ult;
+    if (ult) {
+      const prox = addMonthsISO(ult.data, MESES_ATE_REVISAO);
+      [['Última revisão', ult.data, ''], ['Próxima revisão', prox, proximaStatus(prox).cls]].forEach(([r, d, c]) => {
+        const x = document.createElement('div');
+        x.className = 'eqv-rev ' + c;
+        x.innerHTML = '<span></span><b></b>';
+        x.firstChild.textContent = r;
+        x.lastChild.textContent = fmtDate(d);
+        boxRev.appendChild(x);
+      });
+    } else {
+      const x = document.createElement('div');
+      x.className = 'leite-ficha-sub';
+      x.textContent = 'Nenhuma revisão registrada neste equipamento.' + (ultProd ? ' A última revisão de ordenha do produtor foi em ' + fmtDate(ultProd.data) + '.' : '');
+      boxRev.appendChild(x);
+    }
     const resumo = $('eqv-resumo');
     resumo.innerHTML = '';
     const conc = hist.filter(osConcluida);
@@ -10779,6 +10823,7 @@
       const linha = (rot, txt) => { if (!txt) return; const s = document.createElement('span'); s.className = 'eqv-hist-linha'; s.innerHTML = '<b></b> '; s.querySelector('b').textContent = rot + ':'; s.appendChild(document.createTextNode(txt)); it.appendChild(s); };
       linha('Defeito', v.defeito || (v.equipamentoProblema === e.id && !osConcluida(v) ? v.motivo : ''));
       linha('Serviço', v.descricao ? resumoCurto(v.descricao, 120) : '');
+      linha('Revisão', temRevisao(v) ? itensFeitosLabels(v.revisao.itens).join(', ') : '');
       linha('Peças', (v.pecas || []).map(p => fmtQtd(p.qtd) + ' ' + (p.unidade || 'un') + ' ' + (p.descricao || '') + (p.codigo ? ' (' + p.codigo + ')' : '')).join('; '));
       it.addEventListener('click', () => { $('modal-equip-ver').hidden = true; manutSub = 'os'; renderManutSub(); destacarOS(v.id); });
       box.appendChild(it);
@@ -10811,6 +10856,17 @@
   function lerLinkEquip(txt) {
     try { const m = /^([\w-]+)\/([\w-]+)$/.exec(new URL(txt, location.href).searchParams.get('eq') || ''); return m ? { pid: m[1], eid: m[2] } : null; } catch (e) { return null; }
   }
+  function desenharQr(doc, qr, texto, x, y, lado) {
+    const q = qr(0, 'M'); q.addData(texto); q.make();
+    const m = q.getModuleCount(), tam = lado / m;
+    doc.setFillColor(0, 0, 0);
+    for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) {
+      if (!q.isDark(r, c)) continue;
+      let f = c; while (f + 1 < m && q.isDark(r, f + 1)) f++;
+      doc.rect(x + c * tam, y + r * tam, (f - c + 1) * tam + 0.01, tam + 0.01, 'F');
+      c = f;
+    }
+  }
   async function pdfEtiquetas(pid, lista) {
     const [JsPDF, qr] = await Promise.all([carregarJsPDF(), carregarLib('qrcode.min.js', 'qrcode')]);
     const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' })), p = produtoresTodos.find(x => x.id === pid) || {};
@@ -10821,15 +10877,7 @@
       if (n && !k) doc.addPage();
       const x = MX + (k % COL) * LW, y = MY + Math.floor(k / COL) * LH;
       doc.setDrawColor(190, 200, 193); doc.setLineWidth(0.2); doc.roundedRect(x + 1, y + 1, LW - 2, LH - 2, 2, 2);
-      const q = qr(0, 'M'); q.addData(linkDoEquip(pid, e.id)); q.make();
-      const m = q.getModuleCount(), tam = 32 / m;
-      doc.setFillColor(0, 0, 0);
-      for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) {
-        if (!q.isDark(r, c)) continue;
-        let f = c; while (f + 1 < m && q.isDark(r, f + 1)) f++;
-        doc.rect(x + 4 + c * tam, y + 4 + r * tam, (f - c + 1) * tam + 0.01, tam + 0.01, 'F');
-        c = f;
-      }
+      desenharQr(doc, qr, linkDoEquip(pid, e.id), x + 4, y + 4, 32);
       const tx = x + 40, tl = LW - 44;
       doc.setTextColor(22, 34, 27); fonte(11, 'bold');
       let ty = y + 9;
@@ -10863,14 +10911,25 @@
   const podeLerQr = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   function pararQr() { qrToken++; if (qrStream) { qrStream.getTracks().forEach(t => t.stop()); qrStream = null; } $('qr-video').srcObject = null; }
   function qrLido(txt) {
-    const r = lerLinkEquip(txt);
+    const r = lerLinkEquip(txt), num = lerLinkEtiqueta(txt);
+    if (qrAoLer) {
+      if (!num) { $('qr-st').textContent = 'Este QR não é de um adesivo de revisão.'; return false; }
+      const f = qrAoLer;
+      $('modal-qr').hidden = true;
+      pararQr();
+      f(num);
+      return true;
+    }
+    if (num) { $('modal-qr').hidden = true; pararQr(); abrirEtiqueta(num); return true; }
     if (!r) { $('qr-st').textContent = 'Este QR não é de um equipamento do app.'; return false; }
     $('modal-qr').hidden = true;
     pararQr();
     abrirEquipPeloQr(r.pid, r.eid);
     return true;
   }
-  async function abrirLeitorQr() {
+  var qrAoLer = null;   // com função: só lê o número do adesivo e devolve
+  async function abrirLeitorQr(aoLer) {
+    qrAoLer = aoLer || null;
     $('qr-st').textContent = 'Abrindo a câmera…';
     $('modal-qr').hidden = false;
     const t = ++qrToken, v = $('qr-video');
@@ -10905,7 +10964,7 @@
       };
     }
     if (t !== qrToken) return;
-    $('qr-st').textContent = 'Aponte para a etiqueta do equipamento.';
+    $('qr-st').textContent = qrAoLer ? 'Aponte para o adesivo novo.' : 'Aponte para a etiqueta do equipamento.';
     while (t === qrToken) {
       let txt = '';
       try { txt = await ler(); } catch (e) {}
@@ -10917,6 +10976,274 @@
   $('qr-fechar').addEventListener('click', () => { $('modal-qr').hidden = true; });
   new MutationObserver(() => { if ($('modal-qr').hidden) pararQr(); }).observe($('modal-qr'), { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('visibilitychange', () => { if (document.hidden && !$('modal-qr').hidden) $('modal-qr').hidden = true; });
+  // ---------- etiquetas (adesivos de revisão com QR) ----------
+  // etiquetas/AV-0037 = { produtorId, equipamentoId, ligadaPor, ligadaEm }. O adesivo sai da gráfica sem produtor e é ligado no campo.
+  // Adesivo trocado pelo Administrador: o antigo fica guardado com trocadaPor = número do novo.
+  // config/etiquetas = { contatos: [{ nome, fone }], ultimaImpressa }
+  const ETQ_PADRAO = { contatos: [{ nome: 'Marco', fone: '49999426835' }, { nome: 'Neudir', fone: '49991870269' }], ultimaImpressa: 300 };
+  var etiquetas = [], etqCfg = clonar(ETQ_PADRAO), etqCtx = null, etqTroca = null, etqMostrar = 30, revAoFechar = null;
+  const etqId = n => 'AV-' + String(n).padStart(4, '0');
+  const etqN = id => Number(String(id).slice(3)) || 0;
+  function etqDoTexto(t, digitado) {
+    const m = (digitado ? /^(?:AV\s*-?\s*)?(\d{1,6})$/i : /^AV-?(\d{1,6})$/i).exec(String(t || '').trim());
+    return m && Number(m[1]) > 0 ? etqId(Number(m[1])) : null;
+  }
+  function lerLinkEtiqueta(txt) { try { return etqDoTexto(new URL(txt, location.href).searchParams.get('q')); } catch (e) { return null; } }
+  const linkDaEtiqueta = id => new URL('./?q=' + id.replace('-', ''), location.origin + location.pathname).href;
+  const etqAtiva = e => !!e && !!e.equipamentoId && !e.trocadaPor;
+  const etqDoEquip = eid => etiquetas.filter(e => etqAtiva(e) && e.equipamentoId === eid).sort((a, b) => (b.ligadaEm || 0) - (a.ligadaEm || 0))[0] || null;
+  function aplicarEtqCfg(d) {
+    etqCfg = clonar(ETQ_PADRAO);
+    if (d && Array.isArray(d.contatos) && d.contatos.length) etqCfg.contatos = d.contatos;
+    if (d && Number(d.ultimaImpressa) > 0) etqCfg.ultimaImpressa = Number(d.ultimaImpressa);
+    renderEtqAdmin();
+  }
+  function aoMudarEtiquetas() {
+    if (!$('modal-equip-ver').hidden) renderEquipVer();
+    renderEtqAdmin();
+  }
+  // direto do banco quando dá (outra pessoa pode ter acabado de ligar); sem internet, a cópia do aparelho e a fila
+  async function lerEtiqueta(id, certeza) {
+    if (dbRef && navigator.onLine && (certeza || !doBanco.etiquetas) && !opsDaColecao('etiquetas').some(o => idDe(o.caminho) === id)) {
+      try { const s = await comPrazo(dbRef.doc('etiquetas/' + id).get(), 5000); return s.exists ? { ...s.data(), id } : null; } catch (e) {}
+    }
+    return listaAtual('etiquetas').find(x => x.id === id) || null;
+  }
+  async function abrirEtiqueta(id) {
+    if (acesso.estado !== 'ativo' || !podeVer('visitas')) { avisar('Você não tem permissão para ver os equipamentos.'); return; }
+    let e = await lerEtiqueta(id);
+    for (let i = 0; e && e.trocadaPor && i < 5; i++) e = await lerEtiqueta(e.trocadaPor);
+    if (!e) { abrirLigarEtiqueta(id); return; }
+    // aparelho novo: espera a lista de produtores chegar
+    for (let i = 0; i < 40 && !produtores.some(p => p.id === e.produtorId) && !doBanco.produtores; i++) await new Promise(r => setTimeout(r, 200));
+    abrirEquipPeloQr(e.produtorId, e.equipamentoId);
+  }
+  // mudar = o Administrador corrige uma etiqueta que foi ligada no equipamento errado
+  function abrirLigarEtiqueta(id, mudar) {
+    if (!podeLancar('visitas')) { avisar('Etiqueta nova ' + id + '. Você não tem permissão para ligar etiquetas.'); return; }
+    etqCtx = { id, pid: null, eid: null, mudar: !!mudar };
+    $('etq-titulo').textContent = (mudar ? 'Etiqueta ' : 'Etiqueta nova ') + id + ': de qual produtor e equipamento?';
+    $('etq-busca').value = '';
+    $('etq-dica').textContent = navigator.onLine ? '' : 'Sem internet: a ligação fica guardada e vai sozinha depois.';
+    pintarEtqEquips();
+    $('modal-etiqueta').hidden = false;
+    setTimeout(() => { if (!$('modal-etiqueta').hidden) $('etq-busca').focus(); }, 80);
+  }
+  async function pintarEtqEquips(escolher) {
+    const c = etqCtx, box = $('etq-equips');
+    box.innerHTML = '';
+    $('etq-equips-campo').hidden = !c || !c.pid;
+    $('etq-ligar').disabled = !c || !c.pid || !c.eid;
+    if (!c || !c.pid) return;
+    const pid = c.pid, l = (await lerColecao('produtores/' + pid + '/equipamentos')).filter(naoArquivado).filter(e => e.situacao !== 'desativado');
+    if (etqCtx !== c || c.pid !== pid) return;
+    if (escolher && l.some(e => e.id === escolher)) c.eid = escolher;
+    else if (!c.eid && l.length === 1) c.eid = l[0].id;
+    box.innerHTML = '';
+    if (!l.length) { const v = document.createElement('div'); v.className = 'leite-ficha-sub'; v.textContent = 'Nenhum equipamento cadastrado neste produtor.'; box.appendChild(v); }
+    l.forEach(e => {
+      const b = document.createElement('button'), tem = etqDoEquip(e.id);
+      b.type = 'button';
+      b.className = 'etq-eq' + (c.eid === e.id ? ' on' : '');
+      b.setAttribute('aria-pressed', c.eid === e.id ? 'true' : 'false');
+      b.innerHTML = '<span class="etq-eq-nome"></span><span class="etq-eq-sub"></span>';
+      b.firstChild.textContent = nomeEquip(e);
+      b.lastChild.textContent = [subEquip(e), tem && tem.id !== c.id ? 'já tem a etiqueta ' + tem.id : ''].filter(Boolean).join(' · ');
+      b.addEventListener('click', () => { c.eid = e.id; box.querySelectorAll('.etq-eq').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }); $('etq-ligar').disabled = false; });
+      box.appendChild(b);
+    });
+    $('etq-ligar').disabled = !c.eid;
+  }
+  montarPickerProdutor({ inputId: 'etq-busca', listaId: 'etq-lista', novo: '+ Cadastrar produtor', get: () => etqCtx && etqCtx.pid,
+    set: id => { if (!etqCtx) return; etqCtx.pid = id; etqCtx.eid = null; pintarEtqEquips(); } });
+  $('etq-cancelar').addEventListener('click', () => { etqCtx = null; $('modal-etiqueta').hidden = true; });
+  $('etq-novo-equip').addEventListener('click', () => {
+    const c = etqCtx;
+    if (!c || !c.pid) return;
+    openProdutor(c.pid, { aba: 'visitas', voltar: 'home' });
+    abrirEquipForm(null);
+    $('modal-etiqueta').hidden = false;
+    eqAoSalvar = eid => { if (etqCtx === c) pintarEtqEquips(eid); };
+  });
+  $('etq-ligar').addEventListener('click', async () => {
+    const c = etqCtx, btn = $('etq-ligar');
+    if (!c || !c.pid || !c.eid || btn.disabled) return;
+    const outra = etqDoEquip(c.eid);
+    if (outra && outra.id !== c.id) { avisar('Este equipamento já tem a etiqueta ' + outra.id + '. ' + (ehAdmin() ? 'Para pôr outra no lugar, abra o equipamento e toque em "Trocar etiqueta".' : 'Se o adesivo estragou, peça para o Administrador trocar.')); return; }
+    btn.disabled = true;
+    const ja = await lerEtiqueta(c.id, true);
+    if (etqCtx !== c) return;
+    btn.disabled = false;
+    if (c.mudar && !ehAdmin()) return;
+    if (ja && !c.mudar) {
+      etqCtx = null;
+      $('modal-etiqueta').hidden = true;
+      await avisar('A etiqueta ' + c.id + ' já está ligada em outro equipamento.');
+      abrirEtiqueta(c.id);
+      return;
+    }
+    gravar('set', 'etiquetas/' + c.id, { produtorId: c.pid, equipamentoId: c.eid, ligadaPor: viewerId || null, ligadaEm: Date.now() });
+    const p = produtores.find(x => x.id === c.pid);
+    registrarAtividade(c.mudar ? 'editou' : 'criou', 'etiqueta', c.id, c.id + ' · ' + ((p && p.nome) || ''));
+    etqCtx = null;
+    $('modal-etiqueta').hidden = true;
+    avisoRapido('Etiqueta ' + c.id + ' ligada');
+    abrirEquipPeloQr(c.pid, c.eid);
+  });
+  // adesivo estragado: o Administrador põe outro no lugar (o antigo continua levando ao equipamento)
+  $('eqv-trocar').addEventListener('click', () => {
+    const e = etqDoEquip(eqVerId);
+    if (!e || !ehAdmin()) return;
+    etqTroca = { pid: currentProdutorId, eid: eqVerId, antiga: e.id };
+    $('etqt-sub').textContent = 'No lugar da ' + e.id + '.';
+    $('etqt-num').value = '';
+    $('etqt-ler').hidden = !podeLerQr();
+    $('modal-etq-trocar').hidden = false;
+    setTimeout(() => $('etqt-num').focus(), 80);
+  });
+  $('etqt-cancelar').addEventListener('click', () => { etqTroca = null; $('modal-etq-trocar').hidden = true; });
+  $('etqt-ler').addEventListener('click', () => abrirLeitorQr(num => { $('etqt-num').value = num; }));
+  $('etqt-ok').addEventListener('click', async () => {
+    const t = etqTroca, id = etqDoTexto($('etqt-num').value, true);
+    if (!t || !ehAdmin()) return;
+    if (!id) { avisar('Digite o número do adesivo novo. Ex.: AV-0301.'); return; }
+    const ja = await lerEtiqueta(id, true);
+    if (etqTroca !== t) return;
+    if (ja) { avisar('A etiqueta ' + id + ' já foi usada. Escolha outra.'); return; }
+    const agora = Date.now();
+    gravar('set', 'etiquetas/' + id, { produtorId: t.pid, equipamentoId: t.eid, ligadaPor: viewerId || null, ligadaEm: agora });
+    gravar('update', 'etiquetas/' + t.antiga, { trocadaPor: id, trocadaEm: agora, trocadaQuem: viewerId || null });
+    registrarAtividade('editou', 'etiqueta', id, t.antiga + ' trocada pela ' + id);
+    etqTroca = null;
+    $('modal-etq-trocar').hidden = true;
+    avisoRapido('Etiqueta trocada pela ' + id);
+  });
+  // "Registrar revisão": OS preventiva de ordenha, em andamento, com o checklist do adesivo
+  $('eqv-registrar').addEventListener('click', () => {
+    const e = equipamentosTodos.find(x => x.id === eqVerId);
+    if (!e) return;
+    $('modal-equip-ver').hidden = true;
+    openVisitaModal(null, { status: 'andamento', tipo: 'preventiva', categoria: 'ordenha', agendadaPara: todayISO(), equipamentoId: e.id, motivo: 'Revisão da ordenhadeira' });
+    $('visita-itens-field').scrollIntoView({ block: 'start' });
+  });
+  function mostrarRevisaoFeita(data, proxima, depois) {
+    revAoFechar = depois;
+    $('rv-data').textContent = fmtDate(data);
+    $('rv-prox').textContent = fmtDate(proxima);
+    $('modal-revisao-ok').hidden = false;
+  }
+  $('rv-ok').addEventListener('click', () => {
+    const f = revAoFechar;
+    revAoFechar = null;
+    $('modal-revisao-ok').hidden = true;
+    if (f) f();
+  });
+
+  // ---------- Administração → Etiquetas ----------
+  const proximaEtqLivre = () => Math.max(etqCfg.ultimaImpressa, ...etiquetas.map(e => etqN(e.id))) + 1;
+  function renderEtqAdmin() {
+    const box = $('adm-etq-lista');
+    if (!box || $('view-admin').hidden) return;
+    const ativas = etiquetas.filter(etqAtiva);
+    $('adm-etq-n').textContent = String(ativas.length);
+    $('adm-etq-livre').textContent = etqId(proximaEtqLivre());
+    if (document.activeElement !== $('adm-etq-ultima')) $('adm-etq-ultima').value = String(etqCfg.ultimaImpressa);
+    const termo = $('adm-etq-busca').value.replace(/\D/g, '').replace(/^0+/, '');
+    const l = etiquetas.filter(e => !termo || String(etqN(e.id)).includes(termo)).sort((a, b) => etqN(a.id) - etqN(b.id));
+    box.innerHTML = '';
+    $('adm-etq-vazio').hidden = l.length > 0;
+    $('adm-etq-vazio').textContent = etiquetas.length ? 'Nenhuma etiqueta ligada com esse número.' : 'Nenhuma etiqueta ligada ainda.';
+    l.slice(0, etqMostrar).forEach(e => {
+      const p = produtoresTodos.find(x => x.id === e.produtorId), d = document.createElement('div');
+      d.className = 'etq-linha' + (e.trocadaPor ? ' trocada' : '');
+      d.innerHTML = '<button type="button" class="etq-abrir"><b></b><span class="etq-prod"></span><span class="etq-info"></span></button><button type="button" class="link-btn etq-mudar">Mudar</button>';
+      d.querySelector('b').textContent = e.id;
+      d.querySelector('.etq-prod').textContent = p ? p.nome : 'Produtor não encontrado';
+      const info = d.querySelector('.etq-info'), quando = e.ligadaEm ? new Date(e.ligadaEm).toLocaleDateString('pt-BR') : '';
+      const pintar = nome => { info.textContent = [nome, quando, e.trocadaPor ? 'trocada pela ' + e.trocadaPor : ''].filter(Boolean).join(' · '); };
+      pintar('');
+      lerColecao('produtores/' + e.produtorId + '/equipamentos').then(eqs => { const q = eqs.find(x => x.id === e.equipamentoId); pintar(q ? nomeEquip(q) : 'Equipamento não encontrado'); }).catch(() => {});
+      d.querySelector('.etq-abrir').addEventListener('click', () => abrirEtiqueta(e.id));
+      const mudar = d.querySelector('.etq-mudar');
+      mudar.hidden = !!e.trocadaPor;
+      mudar.setAttribute('aria-label', 'Ligar a etiqueta ' + e.id + ' em outro equipamento');
+      mudar.addEventListener('click', () => abrirLigarEtiqueta(e.id, true));
+      box.appendChild(d);
+    });
+    $('adm-etq-mais').hidden = l.length <= etqMostrar;
+    renderEtqContatos();
+  }
+  function renderEtqContatos() {
+    const box = $('adm-etq-contatos');
+    if (box.contains(document.activeElement)) return;
+    box.innerHTML = '';
+    etqCfg.contatos.concat(etqCfg.contatos.length < 4 ? [{ nome: '', fone: '' }] : []).forEach(c => {
+      const d = document.createElement('div');
+      d.className = 'etq-contato';
+      d.innerHTML = '<input type="text" class="etq-c-nome" placeholder="Nome" aria-label="Nome do técnico" autocomplete="off"><input type="tel" class="etq-c-fone" inputmode="tel" placeholder="(49) 99999-9999" aria-label="WhatsApp" autocomplete="off">';
+      d.firstChild.value = c.nome || '';
+      d.lastChild.value = c.fone ? mascaraTelefone(c.fone, true) : '';
+      d.lastChild.addEventListener('input', e => { e.target.value = mascaraTelefone(e.target.value); });
+      box.appendChild(d);
+    });
+  }
+  function salvarEtqCfg(novo) {
+    if (!ehAdmin()) return;
+    etqCfg = { ...etqCfg, ...novo };
+    if (!DEMO_ATIVO) gravar('set', 'config/etiquetas', { ...etqCfg, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
+  }
+  $('adm-etq-busca').addEventListener('input', () => { etqMostrar = 30; renderEtqAdmin(); });
+  $('adm-etq-mais').addEventListener('click', () => { etqMostrar += 60; renderEtqAdmin(); });
+  $('adm-sec-etiquetas').addEventListener('toggle', () => { if ($('adm-sec-etiquetas').open) renderEtqAdmin(); });
+  $('adm-etq-contatos-salvar').addEventListener('click', () => {
+    const l = [...$('adm-etq-contatos').children].map(d => ({ nome: d.firstChild.value.trim(), fone: d.lastChild.value.replace(/\D/g, '') })).filter(c => c.nome || c.fone);
+    if (!l.length) { avisar('Deixe pelo menos um WhatsApp.'); return; }
+    if (l.some(c => !c.nome || !/^\d{10,11}$/.test(c.fone))) { avisar('Confira: cada contato precisa do nome e do WhatsApp com DDD.'); return; }
+    salvarEtqCfg({ contatos: l });
+    document.activeElement && document.activeElement.blur();
+    renderEtqContatos();
+    avisoRapido(DEMO_ATIVO ? 'Contatos salvos (só na demonstração).' : 'Contatos salvos');
+  });
+  $('adm-etq-ultima').addEventListener('change', () => {
+    const n = Math.round(Number($('adm-etq-ultima').value));
+    if (!(n > 0 && n <= 999999)) { $('adm-etq-ultima').value = String(etqCfg.ultimaImpressa); return; }
+    salvarEtqCfg({ ultimaImpressa: n });
+    renderEtqAdmin();
+  });
+  // A4 com 12 por página: QR de 5 × 5 cm, número e logo
+  async function pdfEtqAvulsas(ids) {
+    const [JsPDF, qr] = await Promise.all([carregarJsPDF(), carregarLib('qrcode.min.js', 'qrcode')]);
+    const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' })), logo = logoParaPdf();
+    const COL = 3, LIN = 4, LW = 60, LH = 69, MX = 15, MY = 10.5;
+    ids.forEach((id, n) => {
+      const k = n % (COL * LIN);
+      if (n && !k) doc.addPage();
+      const x = MX + (k % COL) * LW, y = MY + Math.floor(k / COL) * LH;
+      doc.setDrawColor(190, 200, 193); doc.setLineWidth(0.2); doc.roundedRect(x + 1, y + 1, LW - 2, LH - 2, 2, 2);
+      desenharQr(doc, qr, linkDaEtiqueta(id), x + 5, y + 4.5, 50);
+      doc.setTextColor(22, 34, 27); doc.setFont(doc.__fonte || 'helvetica', 'bold'); doc.setFontSize(13);
+      doc.text(id, x + 5, y + 62.5);
+      if (logo) { try { doc.addImage(logo, 'PNG', x + 27, y + 57.2, 28, 7.39, 'logo', 'FAST'); } catch (e) {} }
+    });
+    return doc.output('blob');
+  }
+  $('adm-etq-avulsa').addEventListener('click', async () => {
+    if (!ehAdmin()) return;
+    const btn = $('adm-etq-avulsa'), qtd = Math.min(120, Math.max(1, Math.round(Number($('adm-etq-qtd').value)) || 1)), ini = proximaEtqLivre();
+    const ids = Array.from({ length: qtd }, (_, i) => etqId(ini + i));
+    btn.disabled = true;
+    try {
+      const blob = await pdfEtqAvulsas(ids);
+      salvarEtqCfg({ ultimaImpressa: ini + qtd - 1 });   // o número já saiu no papel: não se repete
+      registrarAtividade('criou', 'etiqueta', ids[0], 'Etiqueta avulsa ' + ids[0] + (qtd > 1 ? ' a ' + ids[qtd - 1] : ''));
+      renderEtqAdmin();
+      await baixarArquivo('etiqueta-' + ids[0] + (qtd > 1 ? '-a-' + ids[qtd - 1] : '') + '.pdf', blob, 'a etiqueta');
+    } catch (e) { avisar('Não consegui gerar a etiqueta. Verifique a internet e tente de novo.'); }
+    finally { btn.disabled = false; }
+  });
+  BACKUP_EXTRA.push(async abas => { const l = await lerColecao('etiquetas'); abas.push(abaDe('Etiquetas', l.map(e => achatar(e)), ['id', 'produtorId', 'equipamentoId', 'ligadaPor', 'ligadaEm'])); });
+  $('os-ler-qr').addEventListener('click', () => abrirLeitorQr());
+  $('os-ler-qr').hidden = !podeLerQr();
   $('eqv-remover').addEventListener('click', async () => {
     const e = equipamentosTodos.find(x => x.id === eqVerId);
     const pid = currentProdutorId;
@@ -11758,6 +12085,18 @@
     const compartilhado = q.get('compartilhado') || q.has('texto') || q.has('titulo') || q.has('link')
       ? ['titulo', 'texto', 'link'].map(k => String(q.get(k) || '').trim()).filter(Boolean) : null;
     const eq = lerLinkEquip(location.href);   // etiqueta QR de um equipamento: só abre depois de entrar
+    const etq = lerLinkEtiqueta(location.href);   // adesivo de revisão (./?q=AV0037)
+    if (etq && !MODO_TV) {
+      // o endereço fica até entrar: se a página recarregar antes do login, a etiqueta não se perde
+      const abrir = () => {
+        if (acesso.estado === 'ativo' && document.body.dataset.view === 'home') {
+          try { history.replaceState(history.state, '', location.pathname); } catch (e) {}
+          setTimeout(() => abrirEtiqueta(etq), 300);
+        } else setTimeout(abrir, 500);
+      };
+      setTimeout(abrir, 800);
+      return;
+    }
     if (!tela && !compartilhado && !eq) return;
     try { history.replaceState(history.state, '', location.pathname); } catch (e) {}
     let n = 0;
@@ -12510,9 +12849,14 @@
     manutSub = 'os';
     renderManutSub();
     osParaDestacar = vid;
-    if (limpAviso && abrirCorretiva) setTimeout(() => abrirCorretivaLimp(pid, limpAviso.fora, payload.numero, dataServico), 120);
-    else if (st === 'concluida' && antes !== 'concluida' && osEnviar) enviarOSConcluida(pid, gravada, () => perguntarRetorno(pid, vid, payload, null));
-    else if (st === 'concluida' && antes !== 'concluida') setTimeout(() => perguntarRetorno(pid, vid, payload, () => oferecerWhatsOS(pid, vid)), 150);
+    const enviar = osEnviar;
+    const seguir = () => {
+      if (limpAviso && abrirCorretiva) setTimeout(() => abrirCorretivaLimp(pid, limpAviso.fora, payload.numero, dataServico), 120);
+      else if (st === 'concluida' && antes !== 'concluida' && enviar) enviarOSConcluida(pid, gravada, () => perguntarRetorno(pid, vid, payload, null));
+      else if (st === 'concluida' && antes !== 'concluida') setTimeout(() => perguntarRetorno(pid, vid, payload, () => oferecerWhatsOS(pid, vid)), 150);
+    };
+    if (st === 'concluida' && antes !== 'concluida' && categoria === 'ordenha' && payload.revisao) mostrarRevisaoFeita(dataServico, payload.revisao.proximaRevisao, seguir);
+    else seguir();
     return true;
   }
 
@@ -14939,7 +15283,7 @@
   $('mais-instalar').hidden = instInstalado();
   window.addEventListener('appinstalled', () => { $('mais-instalar').hidden = true; $('modal-instalar').hidden = true; });
   // o aviso de uma vez só: depois que a pessoa entra e chega no Início (no celular, sem o app instalado)
-  var instAbertoPorLink = /[?&](abrir|compartilhado|eq)=/.test(location.search);
+  var instAbertoPorLink = /[?&](abrir|compartilhado|eq|q)=/.test(location.search);
   (function oferecerInstalarUmaVez() {
     if (instInstalado() || instAbertoPorLink || !(instEhIPhone() || instEhAndroid())) return;
     if (lerLS(INST_VISTO, null)) return;
