@@ -1,12 +1,12 @@
 // Deixa o app abrir sem internet. Guarda os arquivos do app e as bibliotecas
 // (Excel, PDF, fontes). NUNCA guarda os dados do Supabase: esses vêm sempre do banco.
-const VERSAO = 'posto66-v23';
+const VERSAO = 'posto66-v24';
 // logo, ícone e fontes saíram de dentro do index.html para estes arquivos (img/ e fontes/)
 const ESTATICOS = ['./img/logo.png', './img/favicon.png',
   './fontes/ibm-plex-sans-400.woff2', './fontes/ibm-plex-sans-500.woff2', './fontes/ibm-plex-sans-600.woff2', './fontes/ibm-plex-sans-700.woff2',
   './fontes/plex-pdf-normal.ttf', './fontes/plex-pdf-bold.ttf', './modelos/orcamento.xlsx', './modelos/orcamento-auriverde.xlsx'];
 // o CSS e o JS do app saíram de dentro do index.html (versões compactadas, geradas pelo npm run build)
-const ARQUIVOS = ['./', './index.html', './css/app.min.css', './js/app.min.js', './config.js', './lib/qrcode.min.js', './lib/jsQR.min.js', './supabase.js', './claude-supabase.js', './claude-local.js',
+const ARQUIVOS = ['./', './index.html', './css/app.min.css', './js/app.min.js', './config.js', './lib/qrcode.min.js', './lib/jsQR.min.js', './lib/leaflet.js', './lib/leaflet.css', './supabase.js', './claude-supabase.js', './claude-local.js',
   './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png'].concat(ESTATICOS);
 const BIBLIOTECAS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 

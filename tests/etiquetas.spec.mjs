@@ -84,6 +84,7 @@ test('etiqueta ligada abre o equipamento, com a revisão igual ao adesivo', asyn
   await expect(app.locator('#rv-data')).toHaveText(d[0]);
   await expect(app.locator('#rv-prox')).toHaveText(d[1]);
   await app.locator('#rv-ok').click();
+  await app.locator('#lc-nao').click();   // produtor sem localização: pergunta antes do retorno
   await expect(app.locator('#modal-retorno')).toBeVisible();   // e segue como antes
   await app.evaluate(() => { document.querySelectorAll('.modal-backdrop').forEach(m => { m.hidden = true; }); return abrirEtiqueta('AV-0012'); });
   await expect(app.locator('#eqv-revisao')).toContainText(d[1]);

@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.29.3';
+  const APP_VERSAO = '2026.11.29.4';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -209,10 +209,10 @@
   }
 
   // ================= router =================
-  const VIEWS = ['entrada', 'p-login', 'p-inicio', 'p-prop', 'p-qual', 'p-prat', 'p-cham', 'admin', 'home', 'setor', 'mais', 'encaminhamentos', 'ordens', 'preventivas', 'calctec', 'estoque', 'painel', 'calc', 'historico', 'produtores', 'produtor', 'leite', 'medias', 'pmls', 'rota', 'vendas', 'venda-form', 'venda', 'orcamento'];
+  const VIEWS = ['entrada', 'p-login', 'p-inicio', 'p-prop', 'p-qual', 'p-prat', 'p-cham', 'admin', 'home', 'setor', 'mais', 'encaminhamentos', 'ordens', 'preventivas', 'calctec', 'estoque', 'painel', 'calc', 'historico', 'produtores', 'produtor', 'leite', 'medias', 'pmls', 'rota', 'mapa', 'vendas', 'venda-form', 'venda', 'orcamento'];
   // qual aba da barra de baixo fica acesa em cada tela
   const TAB_DA_VIEW = {
-    entrada: 'home', admin: 'mais', home: 'home', calc: 'venda', historico: 'venda', produtores: 'mais', produtor: 'mais', rota: 'mais',
+    entrada: 'home', admin: 'mais', home: 'home', calc: 'venda', historico: 'venda', produtores: 'mais', produtor: 'mais', rota: 'mais', mapa: 'mais',
     leite: 'home', medias: 'home', pmls: 'home', vendas: 'venda', 'venda-form': 'venda', venda: 'venda', orcamento: 'venda',
     encaminhamentos: 'mais', mais: 'mais', ordens: 'ordens', preventivas: 'ordens', calctec: 'home', estoque: 'home', painel: 'mais'
   };
@@ -268,6 +268,7 @@
     if (name === 'setor') renderSetor();
     if (!['ordens', 'painel', 'produtor'].includes(name)) soltarAntigas();
     if ((name === 'produtores' || lado === 'produtores') && produtoresSujos) renderProdutoresList();
+    if (name === 'mapa') renderMapa(false);
     if (name === 'ordens') renderOrdens();
     if (name === 'preventivas') renderPreventivas();
     if (name === 'home') renderHomeManut();
@@ -932,6 +933,7 @@
     try { aplicarTiposPeca(docs.find(d => d.id === 'tiposPeca')); } catch (e) {}
     try { aplicarEquipVenda(docs.find(d => d.id === 'equipVenda')); } catch (e) {}
     try { aplicarKits(docs.find(d => d.id === 'kitsPecas')); } catch (e) {}
+    try { aplicarRegioes(docs.find(d => d.id === 'regioes')); } catch (e) {}
     try { aplicarEtqCfg(docs.find(d => d.id === 'etiquetas')); } catch (e) {}
     try { const ea = docs.find(d => d.id === 'equipAntigos'); equipAntigosFeitos = (ea && ea.feitos) || {}; } catch (e) {}
     const antigo = docs.find(d => d.id === 'vendas') || {};   // versão anterior guardava só a comissão aqui
@@ -1594,22 +1596,6 @@
     return { lat: null, lng: null };
   }
   function ehLinkSeguro(s) { return /^https:\/\/[^\s]+$/i.test(String(s || '').trim()); }
-  function linksMapa(p) {
-    if (!p) return null;
-    if (p.lat != null && p.lng != null) {
-      return {
-        google: 'https://www.google.com/maps/dir/?api=1&destination=' + p.lat + ',' + p.lng,
-        apple: 'https://maps.apple.com/?daddr=' + p.lat + ',' + p.lng
-      };
-    }
-    if (ehLinkSeguro(p.localizacao)) return { google: p.localizacao.trim(), apple: null };
-    const endereco = [p.linha, p.cidade, p.estado].filter(Boolean).join(', ');
-    if (p.cidade) {
-      const q = encodeURIComponent(endereco);
-      return { google: 'https://www.google.com/maps/dir/?api=1&destination=' + q, apple: 'https://maps.apple.com/?daddr=' + q };
-    }
-    return null;
-  }
   function linkWhatsApp(tel) {
     let d = String(tel || '').replace(/\D/g, '').replace(/^0+/, '');
     if (!d) return null;
@@ -2153,8 +2139,12 @@
     pfAtivGet = campoAtividades($('produtor-ativ'), Array.isArray(p.atividades) && p.atividades.length ? atividadesDoProdutor(p) : (p.id || editandoProdutorId ? ['leite'] : [atividadeAtual]));
     $('produtor-propriedade-input').value = p.propriedade || '';
     $('produtor-telefone-input').value = p.telefone || '';
-    $('produtor-linha-input').value = p.linha || '';
-    $('produtor-cidade-input').value = p.cidade || '';
+    lugarPf.set(p.cidade, p.linha);
+    $('produtor-acesso-input').value = p.avisosAcesso || '';
+    $('produtor-hora1-input').value = horasOrdenha(p)[0] || '';
+    $('produtor-hora2-input').value = horasOrdenha(p)[1] || '';
+    fotoCtx = FOTO_CTX_ENTRADA;
+    iniciarFotosForm(p.fotoEntrada ? { fotos: [p.fotoEntrada] } : null);
     $('produtor-estado-input').value = UFS.includes(p.estado) ? p.estado : 'SC';
     $('produtor-referencia-input').value = p.referencia || '';
     $('produtor-altitude-input').value = temValor(p.altitude) ? String(Math.round(Number(p.altitude))) : '';
@@ -2189,8 +2179,9 @@
       nome: $('produtor-nome-input').value.trim(),
       propriedade: $('produtor-propriedade-input').value.trim(),
       telefone: $('produtor-telefone-input').value.trim(),
-      linha: $('produtor-linha-input').value.trim(),
-      cidade: $('produtor-cidade-input').value.trim(),
+      ...lugarPf.get(),
+      avisosAcesso: $('produtor-acesso-input').value.trim(),
+      horariosOrdenha: [$('produtor-hora1-input').value, $('produtor-hora2-input').value].filter(horaValida).sort(),
       atividades: pfAtivGet ? pfAtivGet() : ['leite'],
       estado: $('produtor-estado-input').value || 'SC',
       referencia: $('produtor-referencia-input').value.trim(),
@@ -2224,24 +2215,30 @@
     if (secao && $(secao)) setTimeout(() => { folha.scrollTop = Math.max(0, $(secao).offsetTop - 12); }, 30);
   }
   $('fab-add-produtor').addEventListener('click', () => abrirCadastroRapido());
-  $('produtor-cancel').addEventListener('click', () => { aoCriarProdutor = null; editandoProdutorId = null; $('modal-produtor').hidden = true; });
+  $('produtor-cancel').addEventListener('click', () => { aoCriarProdutor = null; editandoProdutorId = null; $('modal-produtor').hidden = true; fotoCtx = FOTO_CTX_VISITA; });
   $('produtor-save').addEventListener('click', async () => {
     const dados = lerFormProdutor();
     if (!dados.nome) { avisar('Digite o nome do produtor.').then(() => $('produtor-nome-input').focus()); return; }
+    if (fotosPreparando) { avisar('Espere a foto terminar de ser preparada.'); return; }
     if (!(await conferirCadastro(dados, editandoProdutorId))) return;
     const cb = aoCriarProdutor;
     const editando = editandoProdutorId;
     aoCriarProdutor = null;
     editandoProdutorId = null;
     $('modal-produtor').hidden = true;
+    const entrada = pid => { const f = gravarFotosDaVisita(pid, pid, 'entradaDe')[0] || null; fotoCtx = FOTO_CTX_VISITA; return f; };
+    guardarLugarNovo(dados.cidade, dados.linha);
     if (editando) {
+      dados.fotoEntrada = entrada(editando);
       updateProdutor(editando, { ...dados, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
       registrarAtividade('editou', 'produtor', editando, dados.nome);
       if (currentProdutorId === editando) $('produtor-nome').textContent = dados.nome;
       return;
     }
     const id = await addProdutor(dados);
-    if (!id) { avisar('Não foi possível cadastrar o produtor agora. Tente de novo.'); return; }
+    if (!id) { fotoCtx = FOTO_CTX_VISITA; avisar('Não foi possível cadastrar o produtor agora. Tente de novo.'); return; }
+    const foto = entrada(id);
+    if (foto) updateProdutor(id, { fotoEntrada: foto });
     if (cb) cb(id, dados.nome);
   });
   $('produtor-editar').addEventListener('click', () => { if (currentProdutorId) abrirEditarProdutor(currentProdutorId, 'pf-pessoais'); });
@@ -2309,33 +2306,9 @@
     });
     return out.sort((a, b) => (a.motivo === 'mesmo WhatsApp' ? 0 : 1) - (b.motivo === 'mesmo WhatsApp' ? 0 : 1)).slice(0, 3);
   }
-  // cidades já cadastradas, da mais usada para a menos usada
-  function cidadesCadastradas() {
-    const cont = {};
-    produtoresTodos.forEach(p => { const c = (p.cidade || '').trim(); if (c) cont[c] = (cont[c] || 0) + 1; });
-    return Object.keys(cont).sort((a, b) => cont[b] - cont[a] || a.localeCompare(b));
-  }
-  // "pinhalzinho" vira "Pinhalzinho" quando a cidade já existe (não cria duas no filtro)
-  function cidadeCanonica(c) {
-    const n = normalizarBusca(c);
-    return (n && cidadesCadastradas().find(x => normalizarBusca(x) === n)) || c;
-  }
 
   function crPintarCidades() {
-    const termo = normalizarBusca($('cr-cidade').value.trim());
-    const lista = cidadesCadastradas().filter(c => normalizarBusca(c) !== termo && (!termo || normalizarBusca(c).includes(termo))).slice(0, 6);
-    const box = $('cr-cidades');
-    box.innerHTML = '';
-    lista.forEach(c => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'check-chip';
-      b.textContent = c;
-      b.addEventListener('mousedown', e => e.preventDefault());
-      b.addEventListener('click', () => { $('cr-cidade').value = c; crPintarCidades(); });
-      box.appendChild(b);
-    });
-    box.hidden = !lista.length;
+    lugarCr.set('', '');
   }
   function crConferirDuplicados() {
     const lista = produtoresParecidos($('cr-nome').value, $('cr-whats').value);
@@ -2385,7 +2358,6 @@
     crConfirmouDup = false;
     $('cr-nome').value = nomeInicial || '';
     $('cr-whats').value = '';
-    $('cr-cidade').value = '';
     crAtivGet = campoAtividades($('cr-ativ'), [atividadeAtual]);
     crDicaGps();
     $('cr-gps').textContent = '📍 Usar minha localização';
@@ -2416,10 +2388,11 @@
       if (!ok) return;
       crConfirmouDup = true;
     }
-    const dados = { nome, telefone, cidade: cidadeCanonica($('cr-cidade').value.trim()), atividades: crAtivGet ? crAtivGet() : [atividadeAtual] };
+    const dados = { nome, telefone, ...lugarCr.get(), atividades: crAtivGet ? crAtivGet() : [atividadeAtual] };
     if (crLoc) Object.assign(dados, { lat: crLoc.lat, lng: crLoc.lng, localizacao: crLoc.lat.toFixed(6) + ', ' + crLoc.lng.toFixed(6) });
     const cb = crCallback;
     const voltar = voltarDaTelaAtual();
+    guardarLugarNovo(dados.cidade, dados.linha);
     fecharCadastroRapido();
     const id = await addProdutor(dados);
     if (!id) return;
@@ -2435,7 +2408,6 @@
     clearTimeout(crTimerDup);
     crTimerDup = setTimeout(crConferirDuplicados, 250);
   }));
-  $('cr-cidade').addEventListener('input', crPintarCidades);
   $('cr-gps').addEventListener('click', () => {
     const st = $('cr-gps-st'), btn = $('cr-gps');
     if (!navigator.geolocation) { st.textContent = 'O GPS não está disponível neste aparelho.'; st.className = 'campo-dica alerta'; return; }
@@ -2463,11 +2435,11 @@
   // leva o que já foi digitado para o formulário completo
   $('cr-completo').addEventListener('click', () => {
     const cb = crCallback, nome = $('cr-nome').value.trim(), tel = mascaraTelefone($('cr-whats').value, true);
-    const cidade = cidadeCanonica($('cr-cidade').value.trim()), loc = crLoc;
+    const lugar = lugarCr.get(), loc = crLoc;
     fecharCadastroRapido();
     abrirNovoProdutor(nome, cb);
     if (tel) $('produtor-telefone-input').value = tel;
-    if (cidade) $('produtor-cidade-input').value = cidade;
+    lugarPf.set(lugar.cidade, lugar.linha);
     if (loc) { $('produtor-local-input').value = loc.lat.toFixed(6) + ', ' + loc.lng.toFixed(6); mostrarDicaLocal(); }
   });
   // a mesma máscara no telefone do cadastro completo
@@ -5772,7 +5744,8 @@
     return {
       data: (d && d.data) || todayISO(),
       paradas: Array.isArray(d && d.paradas) ? d.paradas.filter(x => typeof x === 'string') : [],
-      feitas: Array.isArray(d && d.feitas) ? d.feitas.filter(x => typeof x === 'string') : []
+      feitas: Array.isArray(d && d.feitas) ? d.feitas.filter(x => typeof x === 'string') : [],
+      ordem: d && (d.ordem === 'perto' || d.ordem === 'manual') ? d.ordem : ''
     };
   }
   function iniciarRota() {
@@ -5782,7 +5755,7 @@
   }
   function salvarRota() {
     const col = rotaColecao();
-    const dados = { data: rota.data || todayISO(), paradas: rota.paradas, feitas: rota.feitas, atualizadoEm: Date.now() };
+    const dados = { data: rota.data || todayISO(), paradas: rota.paradas, feitas: rota.feitas, ordem: rota.ordem || '', atualizadoEm: Date.now() };
     if (col) gravar('set', col + (DEMO_ATIVO ? '/rotaDemo' : '/rota'), dados);
     else { gravarLS(DEMO_ATIVO ? 'auriverde_demo_rota' : 'auriverde_rota', dados); aoMudarRota(); }
   }
@@ -5800,8 +5773,9 @@
   }
   const semVazio = (a, b) => (!a) - (!b) || (a || '').localeCompare(b || '');
   function paradasOrdenadas() {
-    const hoje = osDeHojePorProdutor();
-    return rota.paradas.map(id => produtores.find(p => p.id === id)).filter(Boolean).sort((a, b) =>
+    const hoje = osDeHojePorProdutor(), l = rota.paradas.map(id => produtores.find(p => p.id === id)).filter(Boolean);
+    if (rota.ordem) return l;   // pela distância ou arrastada: vale a ordem guardada
+    return l.sort((a, b) =>
       ordemTurno(hoje[a.id]) - ordemTurno(hoje[b.id]) ||
       semVazio((a.cidade || '').trim(), (b.cidade || '').trim()) || semVazio((a.linha || '').trim(), (b.linha || '').trim()) ||
       (a.nome || '').localeCompare(b.nome || ''));
@@ -5811,13 +5785,6 @@
     if (p.lat != null && p.lng != null) return p.lat + ',' + p.lng;
     if (p.cidade) return [p.linha, p.cidade, p.estado].filter(Boolean).join(', ');
     return null;
-  }
-  function linkRotaCompleta(lista) {
-    const pontos = lista.map(pontoDaRota).filter(Boolean).slice(0, 10);
-    if (!pontos.length) return null;
-    const destino = pontos.pop();
-    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(destino) +
-      (pontos.length ? '&waypoints=' + encodeURIComponent(pontos.join('|')) : '');
   }
   function botaoMapa(classe, href, texto) {
     const a = document.createElement('a');
@@ -5872,12 +5839,13 @@
       agora.querySelector('.rota-agora-rot').textContent = 'Próxima parada · ' + k + ' de ' + lista.length + (turnoTxt(osHoje[proxima.id]) ? ' · ' + turnoTxt(osHoje[proxima.id]) : '');
       agora.querySelector('.rota-agora-nome').textContent = proxima.nome || '';
       agora.querySelector('.rota-agora-local').textContent = [proxima.propriedade, localDoProdutor(proxima)].filter(Boolean).join(' · ') || 'Sem endereço cadastrado';
+      if (acessoTxt(proxima)) { const d = document.createElement('div'); d.className = 'hj-acesso'; d.textContent = acessoTxt(proxima); agora.insertBefore(d, agora.querySelector('.rota-botoes')); }
       if (proxima.referencia) { const r = agora.querySelector('.rota-agora-ref'); r.textContent = '📍 ' + proxima.referencia; r.hidden = false; }
       const bt = agora.querySelector('.rota-botoes');
-      const links = linksMapa(proxima);
+      const links = linksChegar(proxima);
       if (links) {
         bt.appendChild(botaoMapa('rota-mapa google', links.google, 'Abrir no Google Maps'));
-        if (links.apple) bt.appendChild(botaoMapa('rota-mapa apple', links.apple, 'Abrir no Apple Maps'));
+        if (links.waze) bt.appendChild(botaoMapa('rota-mapa apple', links.waze, 'Abrir no Waze'));
       } else {
         const s = document.createElement('div'); s.className = 'leite-ficha-sub'; s.textContent = 'Cadastre a cidade ou a localização deste produtor para abrir no mapa.'; bt.appendChild(s);
       }
@@ -5890,14 +5858,22 @@
     }
 
     const restantes = lista.filter(p => !rota.feitas.includes(p.id));
-    const url = linkRotaCompleta(restantes);
-    const tudo = $('rota-google-tudo');
-    tudo.hidden = !url || restantes.length < 2;
-    if (url) tudo.href = url;
-    $('rota-google-dica').hidden = tudo.hidden;
-    $('rota-google-dica').textContent = restantes.length > 10
-      ? 'O Google Maps aceita até 10 paradas por vez: a rota completa leva as 10 primeiras.'
-      : 'Abre todas as paradas que faltam, na ordem da lista, a partir de onde você está.';
+    const tudo = $('rota-google-tudo'), urls = restantes.length < 2 ? [] : linksDaRota(restantes);
+    tudo.innerHTML = '';
+    urls.forEach(u => tudo.appendChild(botaoMapa('btn-secondary', u.href, u.txt)));
+    $('rota-google-dica').hidden = !urls.length;
+    $('rota-google-dica').textContent = urls.length > 1 ? 'O Google Maps abre até 9 paradas por vez: abra uma parte, depois a outra.' : 'Abre todas as paradas que faltam, na ordem da lista, a partir de onde você está.';
+    // ordem e km aproximados
+    const foraHoje = visitasForaDaRota();
+    $('rota-ferramentas').hidden = lista.length < 2 && !foraHoje.length;
+    $('rota-perto').hidden = restantes.length < 2;
+    $('rota-hoje').hidden = !foraHoje.length;
+    $('rota-hoje').textContent = 'Incluir as visitas de hoje (' + foraHoje.length + ')';
+    const trechos = {};
+    let antes = rotaPos, total = 0;
+    if (rota.ordem) restantes.forEach(p => { const g = pontoGps(p); if (!g) return; if (antes) { trechos[p.id] = kmAprox(antes, g); total += trechos[p.id]; } antes = g; });
+    $('rota-km').hidden = !rota.ordem || !total;
+    $('rota-km').textContent = 'Total: ' + numBR(total, 1) + ' km aprox. (linha reta × 1,3)' + (rotaPos ? ', a partir de onde você está.' : ', a partir da primeira parada.');
 
     // lista agrupada por cidade e linha
     const box = $('rota-lista');
@@ -5906,18 +5882,20 @@
     lista.forEach(p => {
       const cidade = (p.cidade || '').trim() || 'Sem cidade';
       const linha = (p.linha || '').trim() || 'Sem linha';
-      if (cidade !== cidadeAtual) {
+      if (rota.ordem) { /* ordem própria: sem os títulos de cidade e linha */ }
+      else if (cidade !== cidadeAtual) {
         const h = document.createElement('div'); h.className = 'rota-cidade'; h.textContent = cidade; box.appendChild(h);
         cidadeAtual = cidade; linhaAtual = null;
       }
-      if (linha !== linhaAtual) {
+      if (!rota.ordem && linha !== linhaAtual) {
         const h = document.createElement('div'); h.className = 'rota-linha'; h.textContent = linha; box.appendChild(h);
         linhaAtual = linha;
       }
       const feita = rota.feitas.includes(p.id);
       const item = document.createElement('div');
       item.className = 'rota-item' + (feita ? ' feita' : '') + (proxima && proxima.id === p.id ? ' atual' : '');
-      item.innerHTML = '<div class="rota-item-topo"><button type="button" class="rota-check" aria-label="Marcar como visitado"></button><button type="button" class="rota-item-nome"></button><button type="button" class="rota-tirar" aria-label="Tirar da rota">×</button></div><div class="rota-item-sub"></div><div class="rota-item-mapas"></div>';
+      item.dataset.pid = p.id;
+      item.innerHTML = '<div class="rota-item-topo"><button type="button" class="rota-pega" title="Arraste para mudar a ordem">≡</button><button type="button" class="rota-check" aria-label="Marcar como visitado"></button><button type="button" class="rota-item-nome"></button><button type="button" class="rota-tirar" aria-label="Tirar da rota">×</button></div><div class="rota-item-sub"></div><div class="rota-item-mapas"></div>';
       const chk = item.querySelector('.rota-check');
       chk.textContent = feita ? '✓' : '';
       chk.setAttribute('aria-pressed', feita ? 'true' : 'false');
@@ -5927,29 +5905,40 @@
       });
       const nome = item.querySelector('.rota-item-nome');
       nome.textContent = p.nome || '';
+      const pega = item.querySelector('.rota-pega');
+      pega.setAttribute('aria-label', 'Mudar a ordem de ' + (p.nome || '') + ': arraste ou use as setas');
+      ligarArrastar(pega, item, box);
+      if (trechos[p.id] != null) { const t = document.createElement('div'); t.className = 'rota-trecho'; t.textContent = numBR(trechos[p.id], 1) + ' km aprox.'; item.insertBefore(t, item.querySelector('.rota-item-sub')); }
+      else if (rota.ordem && !temGps(p)) { const t = document.createElement('div'); t.className = 'rota-trecho'; t.textContent = 'sem localização'; item.insertBefore(t, item.querySelector('.rota-item-sub')); }
       nome.addEventListener('click', () => openProdutor(p.id, { aba: 'visitas', voltar: 'rota' }));
-      item.querySelector('.rota-item-sub').textContent = [turnoTxt(osHoje[p.id]) ? '⏰ ' + turnoTxt(osHoje[p.id]) : '', p.propriedade, p.referencia ? '📍 ' + p.referencia : '', p.telefone ? '📞 ' + p.telefone : ''].filter(Boolean).join(' · ');
+      item.querySelector('.rota-item-sub').textContent = [turnoTxt(osHoje[p.id]) ? '⏰ ' + turnoTxt(osHoje[p.id]) : '', rota.ordem ? localDoProdutor(p) : '', acessoTxt(p), p.propriedade, p.referencia ? '📍 ' + p.referencia : '', p.telefone ? '📞 ' + p.telefone : ''].filter(Boolean).join(' · ');
       item.querySelector('.rota-tirar').addEventListener('click', () => alternarRota(p.id));
       const levRota = osHoje[p.id] ? levarDaOS(osHoje[p.id]) : '';
       if (levRota) { const d = document.createElement('div'); d.className = 'rota-item-levar'; d.textContent = 'Levar: ' + levRota; item.insertBefore(d, item.querySelector('.rota-item-mapas')); }
-      const links = linksMapa(p);
+      const links = linksChegar(p);
       const mapas = item.querySelector('.rota-item-mapas');
       if (links) {
         mapas.appendChild(botaoMapa('acao-link', links.google, 'Google Maps'));
-        if (links.apple) mapas.appendChild(botaoMapa('acao-link', links.apple, 'Apple Maps'));
+        if (links.waze) mapas.appendChild(botaoMapa('acao-link', links.waze, 'Waze'));
       } else {
         mapas.hidden = true;
       }
       box.appendChild(item);
     });
   }
-  function abrirRota() { renderRota(); showView('rota'); }
+  function abrirRota() {
+    renderRota(); showView('rota');
+    // com o GPS já liberado, a rota do dia abre na ordem da distância (a que a pessoa arrastou não muda)
+    if (rota.ordem !== 'manual' && rota.data === todayISO() && rota.paradas.filter(id => !rota.feitas.includes(id)).length > 1 && navigator.permissions && navigator.geolocation) {
+      navigator.permissions.query({ name: 'geolocation' }).then(s => { if (s.state === 'granted' && !rotaPos && !$('view-rota').hidden) ordenarRota($('rota-perto')); }).catch(() => {});
+    }
+  }
   $('btn-rota').addEventListener('click', abrirRota);
   $('back-rota').addEventListener('click', () => showView('produtores'));
   $('rota-add').addEventListener('click', () => showView('produtores'));
   $('rota-limpar').addEventListener('click', async () => {
     if (!(await confirmar('Limpar a rota e começar do zero?', 'Limpar'))) return;
-    rota = { data: todayISO(), paradas: [], feitas: [] };
+    rota = { data: todayISO(), paradas: [], feitas: [], ordem: '' };
     salvarRota();
   });
 
@@ -6104,14 +6093,7 @@
     const w = linkWhatsApp(p.telefone);
     $('produtor-whats').hidden = !w;
     if (w) $('produtor-whats').href = w;
-    const m = linksMapa(p);
-    // um botão "Mapa" só: no iPhone abre o Apple Maps (quando houver), nos outros o Google Maps
-    const ehIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
-    const usarApple = !!(m && m.apple) && (ehIOS || !(m && m.google));
-    $('produtor-mapa-google').hidden = usarApple || !(m && m.google);
-    if (m && m.google) { $('produtor-mapa-google').href = m.google; $('produtor-mapa-google').textContent = 'Mapa'; }
-    $('produtor-mapa-apple').hidden = !usarApple;
-    if (m && m.apple) { $('produtor-mapa-apple').href = m.apple; $('produtor-mapa-apple').textContent = 'Mapa'; }
+    renderFichaAcesso(p);
     renderFichaTopo();
     if (abaFicha === 'dados' && !$('view-produtor').hidden) renderFichaDados();
   }
@@ -6920,7 +6902,7 @@
   }
   // tela aberta que a pessoa não pode mais ver → volta para o Início
   const MODULO_DA_VIEW = { calc: 'calc', historico: 'calc', vendas: 'vendas', 'venda-form': 'vendas', venda: 'vendas', orcamento: 'vendas',
-    produtores: 'produtores', produtor: 'produtores', rota: 'produtores', leite: 'leite', medias: 'leite', pmls: 'pmls', ordens: 'visitas', preventivas: 'visitas', painel: 'painel' };
+    produtores: 'produtores', produtor: 'produtores', rota: 'produtores', mapa: 'produtores', leite: 'leite', medias: 'leite', pmls: 'pmls', ordens: 'visitas', preventivas: 'visitas', painel: 'painel' };
   function conferirTelaAtual() {
     const v = document.body.dataset.view;
     if (v === 'admin' && (!ehAdmin() || modoCliente)) showView('home');
@@ -7705,7 +7687,7 @@
       try { const user = await claude.use('user'); if (user && usuariosLista.length) perfis = await user.profiles(usuariosLista.map(u => u.id)); } catch (e) {}
       const comProdutor = (p, obj) => ({ produtorId: p.id, produtor: p.nome || '', ...achatar(obj) });
       const abas = [];
-      abas.push(abaDe('Produtores', todos.map(p => { const { pmls, ...resto } = p; const pm = { ...(pmls || {}) }; delete pm.meses; return achatar({ ...resto, pmls: pm }); }), ['id', 'nome', 'arquivado']));
+      abas.push(abaDe('Produtores', todos.map(p => { const { pmls, fotoEntrada, ...resto } = p; const pm = { ...(pmls || {}) }; delete pm.meses; return achatar({ ...resto, pmls: pm }); }), ['id', 'nome', 'arquivado']));
       abas.push(abaDe('Ordens de serviço', porProdutor.flatMap(({ p, visitas }) => visitas.map(v => { const { fotos, assinatura, ...resto } = v; return comProdutor(p, { ...resto, numeroOS: v.numero ? numOS(v.numero) : '', situacaoOS: OS_STATUS[statusOS(v)], tipoOS: OS_TIPOS[tipoOS(v)], fotos: (fotos || []).length, assinado: assinatura ? 'sim' : '' }); })), ['produtorId', 'produtor', 'id', 'numeroOS', 'situacaoOS', 'tipoOS', 'data', 'categoria']));
       abas.push(abaDe('Médias de leite', porProdutor.flatMap(({ p, medias }) => medias.map(m => comProdutor(p, m))), ['produtorId', 'produtor', 'id']));
       abas.push(abaDe('PMLS qualidade', porProdutor.flatMap(({ p }) => mesesPmls(p).map(([mes, d]) => ({ produtorId: p.id, produtor: p.nome || '', mes, ...achatar(d) }))), ['produtorId', 'produtor', 'mes']));
@@ -7908,7 +7890,7 @@
     if (RENDER_SETOR_EXTRA[s.id]) { try { RENDER_SETOR_EXTRA[s.id](); } catch (e) {} }
     renderEncDoSetor(s.id);
   }
-  function itemProdutor(box, p, linha1, linha2, cls, aba) {
+  function itemProdutor(box, p, linha1, linha2, cls, aba, voltar) {
     const item = document.createElement('div');
     item.className = 'painel-item ' + (cls || 'ok');
     item.setAttribute('role', 'button');
@@ -7916,7 +7898,7 @@
     item.innerHTML = '<div class="painel-nome"></div><div class="painel-quando"></div>';
     item.querySelector('.painel-nome').textContent = linha1;
     item.querySelector('.painel-quando').textContent = linha2;
-    item.addEventListener('click', () => openProdutor(p.id, { aba, voltar: 'setor' }));
+    item.addEventListener('click', () => openProdutor(p.id, { aba, voltar: voltar || 'setor' }));
     box.appendChild(item);
   }
   function renderUltimasVisitas() {
@@ -13029,6 +13011,7 @@
     $('modal-visita-title').textContent = existing ? 'Ordem de serviço' : 'Nova ordem de serviço';
     $('os-numero').textContent = existing ? numOS(existing.numero) : 'OS ' + String(proximoNumeroOS()).padStart(4, '0');
     $('os-form-prod').textContent = (p && p.nome) || '';
+    pintarAcessoOS();
     // OS nova começa agendada para hoje; quem já vem de um fluxo (chamado, preventiva) traz a situação e o tipo
     osStatus = existing ? statusOS(existing) : (opts.status || 'agendada');
     osTipo = existing ? tipoOS(existing) : (opts.tipo || (opts.status === 'aberta' ? 'corretiva' : 'visita'));
@@ -13240,8 +13223,8 @@
     const enviar = osEnviar;
     const seguir = () => {
       if (limpAviso && abrirCorretiva) setTimeout(() => abrirCorretivaLimp(pid, limpAviso.fora, payload.numero, dataServico), 120);
-      else if (st === 'concluida' && antes !== 'concluida' && enviar) enviarOSConcluida(pid, gravada, () => perguntarRetorno(pid, vid, payload, null));
-      else if (st === 'concluida' && antes !== 'concluida') setTimeout(() => perguntarRetorno(pid, vid, payload, () => oferecerWhatsOS(pid, vid)), 150);
+      else if (st === 'concluida' && antes !== 'concluida' && enviar) enviarOSConcluida(pid, gravada, () => perguntarLocal(pid, payload, () => perguntarRetorno(pid, vid, payload, null)));
+      else if (st === 'concluida' && antes !== 'concluida') setTimeout(() => perguntarLocal(pid, payload, () => perguntarRetorno(pid, vid, payload, () => oferecerWhatsOS(pid, vid))), 150);
     };
     if (st === 'concluida' && antes !== 'concluida' && categoria === 'ordenha' && payload.revisao) mostrarRevisaoFeita(dataServico, payload.revisao.proximaRevisao, seguir);
     else seguir();
@@ -13455,7 +13438,7 @@
   var chPid = null, chUrgencia = 'normal', chCat = 'ordenha', chOpts = {}, chEquips = [];
   montarPickerProdutor({
     inputId: 'ch-prod-busca', listaId: 'ch-prod-lista',
-    get: () => chPid, set: (id) => { chPid = id; carregarEquipChamado(id); }
+    get: () => chPid, set: (id) => { chPid = id; carregarEquipChamado(id); pintarTecChamado(); }
   });
   async function carregarEquipChamado(pid, eqInicial) {
     chEquips = [];
@@ -13494,6 +13477,7 @@
     pintarChamado();
     $('ch-origem').hidden = !origem;
     $('ch-origem').textContent = origem || '';
+    pintarTecChamado();
     carregarEquipChamado(chPid, equipamentoId);
     $('modal-chamado').hidden = false;
     if (!p) setTimeout(() => $('ch-prod-busca').focus(), 60);
@@ -13516,6 +13500,7 @@
       criadoPor: viewerId || null, criadoEm: agora, historico: [{ acao: 'abriu', status: 'aberta', por: viewerId || null, em: agora }]
     };
     if (chOpts.encaminhamentoId) doc.encaminhamentoId = chOpts.encaminhamentoId;
+    if (!$('ch-tec-field').hidden && $('ch-tecnico').value) doc.tecnicoId = $('ch-tecnico').value;
     const r = await gravarOS(pid, id, doc);
     if (r && r.recusado) return;
     registrarAtividade('abriu', 'os', id, (p.nome || '') + ' · ' + numOS(doc.numero), chUrgencia === 'urgente' ? 'urgente' : '');
@@ -13527,6 +13512,14 @@
     $('modal-chamado').hidden = true;
     avisar('Chamado aberto: ' + numOS(doc.numero) + (r && r.naFila ? '. Sem sinal agora: ele vai para a Manutenção assim que a conexão voltar.' : '. A Manutenção já vê no painel.'));
   });
+  // chamado de uma linha com técnico: já vem com ele sugerido (pode trocar ou tirar)
+  function pintarTecChamado() {
+    const p = chPid ? produtorPorId(chPid) : null, t = tecnicoDaLinha(p);
+    $('ch-tec-field').hidden = !t;
+    if (!t) return;
+    opcoesTecnico($('ch-tecnico'), t, 'Sem técnico');
+    $('ch-tec-dica').textContent = 'Responsável por ' + (p.linha || 'esta linha') + '.';
+  }
   function osDoEncaminhamento(encId) { return ordensIndice.find(o => o.encaminhamentoId === encId && !o.arquivado) || null; }
   $('ev-criar-os').addEventListener('click', () => {
     const e = encaminhamentos.find(x => x.id === encVerId);
@@ -13654,7 +13647,9 @@
     boxP.innerHTML = '';
     const ativasPorProd = {};
     osVisiveis().filter(o => osAtiva(o) && tipoOS(o) === 'preventiva').forEach(o => { (ativasPorProd[o.produtorId] = ativasPorProd[o.produtorId] || []).push(o); });
-    prev.slice(0, 12).forEach(p => {
+    const prevLista = agrupar('revisoes') ? porLinha(prev, p => p).flatMap(g => [g].concat(g.l)) : prev.slice(0, 12);
+    prevLista.forEach(p => {
+      if (p.l) { const h = document.createElement('div'); h.className = 'prev-linha'; h.textContent = p.rotulo + ' (' + p.l.length + ')'; boxP.appendChild(h); return; }
       const st = proximaStatus(p.proximaRevisao);
       const item = document.createElement('div');
       item.className = 'painel-item prev-item ' + st.cls;
@@ -14041,7 +14036,7 @@
       // Manutenção (+ Novo e aba): "Quando?" — Agora, Marcar dia ou Sem data
       modo: o.modo === 'manutencao' && !o.os ? (o.quando || 'dia') : null,
       tecnicoId: ehAdmin() ? (o.tecnicoId || viewerId || null) : (viewerId || o.tecnicoId || null),
-      extra: o.extra || {}, voltar: o.voltar || voltarDaTelaAtual(), levar: clonar((o.os && o.os.levar) || o.levar || [])
+      tecFixo: !!o.tecnicoId, tecDe: null, extra: o.extra || {}, voltar: o.voltar || voltarDaTelaAtual(), levar: clonar((o.os && o.os.levar) || o.levar || [])
     };
     $('ag-titulo').textContent = o.os ? 'Agendar o chamado' : ag.modo ? 'Manutenção' : 'Agendar visita';
     $('ag-origem').hidden = !o.origem;
@@ -14051,6 +14046,7 @@
     $('ag-prod-busca').value = p && !ag.fixo ? p.nome : '';
     $('ag-tec-field').hidden = !ehAdmin();
     if (ehAdmin()) preencherTecnicos($('ag-tecnico'), ag.tecnicoId || '');
+    agLn.pid = null;
     pintarAgendar();
     $('modal-agendar').hidden = false;
     $('modal-agendar').querySelector('.modal-sheet').scrollTop = 0;
@@ -14087,7 +14083,11 @@
     const q = $('ag-quando');
     q.innerHTML = '';
     const lista = chipsQuando();
-    const naLista = lista.some(([d]) => d === a.data);
+    // o técnico da linha e o próximo dia da região (só sugestão)
+    if (ehAdmin() && p && a.tecDe !== p.id) { a.tecDe = p.id; const t = tecnicoDaLinha(p); if (t && !a.tecFixo) { a.tecnicoId = t; preencherTecnicos($('ag-tecnico'), t); } }
+    const diaReg = proximoDiaDaRegiao(p, (ehAdmin() && $('ag-tecnico').value) || a.tecnicoId || viewerId);
+    if (diaReg) chipAg(q, 'Dia de ' + p.cidade + ': ' + DIAS_CURTO[diaSemanaISO(diaReg)] + ' ' + ddmmISO(diaReg), a.data === diaReg && !a.outra, () => { a.data = diaReg; a.outra = false; pintarAgendar(); }).classList.add('ag-regiao');
+    const naLista = lista.some(([d]) => d === a.data) || (!!diaReg && a.data === diaReg);
     lista.forEach(([d, t]) => chipAg(q, t, !a.outra && d === a.data, () => { a.data = d; a.outra = false; pintarAgendar(); }));
     const outraOn = a.outra || (!!a.data && !naLista);
     chipAg(q, outraOn && a.data && !naLista ? 'Outra data: ' + ddmmISO(a.data) : 'Outra data', outraOn, () => {
@@ -14131,9 +14131,11 @@
     u.classList.toggle('on', a.urgente);
     u.setAttribute('aria-pressed', a.urgente ? 'true' : 'false');
     u.textContent = a.urgente ? '⚠ Urgente' : 'Urgente';
+    pintarAgLinha();
   }
   $('ag-data').addEventListener('change', () => { if (!ag) return; ag.data = $('ag-data').value || ''; ag.outra = true; pintarAgendar(); });
   $('ag-hora').addEventListener('change', () => { if (!ag) return; ag.hora = $('ag-hora').value || ''; pintarAgendar(); });
+  $('ag-tecnico').addEventListener('change', () => { if (!ag) return; ag.tecnicoId = $('ag-tecnico').value || ag.tecnicoId; ag.tecFixo = true; pintarAgendar(); });
   $('ag-urgente').addEventListener('click', () => { if (!ag) return; ag.urgente = !ag.urgente; pintarAgendar(); });
   $('ag-cancelar').addEventListener('click', () => { ag = null; $('modal-agendar').hidden = true; });
   $('ag-modo').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { if (!ag) return; ag.modo = b.dataset.m; pintarAgendar(); }));
@@ -14155,6 +14157,7 @@
       const doc = {
         numero: proximoNumeroOS(), status: 'aberta', tipo: a.tipo === 'visita' ? 'corretiva' : a.tipo, categoria: a.categoria, data: todayISO(),
         motivo, urgencia: a.urgente ? 'urgente' : 'normal', equipamentoProblema: null, equipamentos: [], equipamentosNomes: {},
+        ...(tecnicoDaLinha(p) ? { tecnicoId: tecnicoDaLinha(p) } : {}),
         pecas: [], totalPecas: 0, maoDeObra: 0, total: 0, fotos: [], levar: limparLevar(a.levar),
         criadoPor: viewerId || null, criadoEm: agora, historico: [{ acao: 'abriu', status: 'aberta', por: viewerId || null, em: agora }]
       };
@@ -14564,7 +14567,8 @@
     if (!a) return;
     if (!a.id) {
       a.id = novoId();
-      gravar('set', 'anotacoes/' + a.id, { texto: a.texto, criadoPor: viewerId || null, criadoEm: Date.now(), situacao: 'aberta', osId: null });
+      const tec = a.r.produtorId ? tecnicoDaLinha(produtorPorId(a.r.produtorId)) : null;
+      gravar('set', 'anotacoes/' + a.id, { texto: a.texto, criadoPor: viewerId || null, criadoEm: Date.now(), situacao: 'aberta', osId: null, ...(tec ? { tecnicoId: tec } : {}) });
     }
     if (limpar) { anLimpar(); avisoRapido('Guardada em "Para agendar".'); }
   }
@@ -14652,7 +14656,7 @@
     const r = a.r;
     if (r.produtorId && r.data && produtorPorId(r.produtorId)) {
       const p = produtorPorId(r.produtorId);
-      const c = { status: 'agendada', agendadaPara: r.data, agendadaPeriodo: r.hora ? '' : r.periodo, agendadaHora: r.hora || '', tecnicoId: viewerId || null,
+      const c = { status: 'agendada', agendadaPara: r.data, agendadaPeriodo: r.hora ? '' : r.periodo, agendadaHora: r.hora || '', tecnicoId: (ehAdmin() && tecnicoDaLinha(p)) || viewerId || null,
         tipo: r.tipo, categoria: r.categoria, motivo: r.motivo, urgencia: r.urgente ? 'urgente' : 'normal' };
       anLimpar();
       await gravarAgendamento(p.id, null, c, a.id ? { anotacaoId: a.id, id: 'an_' + a.id } : {});
@@ -14821,7 +14825,9 @@
     $('an-lista-n').textContent = String(total);
     const box = $('an-lista');
     box.innerHTML = '';
-    d.itens.slice(0, anVerTodos ? d.itens.length : AN_NO_INICIO).forEach(x => box.appendChild(linhaParaAgendar(x)));
+    const juntas = agrupar('agendar');
+    if (juntas) pintarAgendarPorLinha(box, d.itens);
+    else d.itens.slice(0, anVerTodos ? d.itens.length : AN_NO_INICIO).forEach(x => box.appendChild(linhaParaAgendar(x)));
     if (anVerTodos && d.antigas.length) {
       const cab = document.createElement('div');
       cab.className = 'an-antigas';
@@ -14836,7 +14842,7 @@
       box.appendChild(cab);
       d.antigas.forEach(x => box.appendChild(linhaParaAgendar(x)));
     }
-    if (linhas > Math.min(AN_NO_INICIO, d.itens.length)) {
+    if (juntas ? d.antigas.length : linhas > Math.min(AN_NO_INICIO, d.itens.length)) {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'bloco-editar an-ver'; b.textContent = anVerTodos ? 'Ver menos' : 'Ver todos (' + total + ')';
       b.setAttribute('aria-expanded', anVerTodos ? 'true' : 'false');
@@ -14974,11 +14980,12 @@
     if (lev) { const l = document.createElement('div'); l.className = 'hj-levar'; l.innerHTML = '<b>Levar:</b> '; l.appendChild(document.createTextNode(lev)); d.appendChild(l); }
     const ac = document.createElement('div');
     ac.className = 'hj-acoes';
-    const links = p ? linksMapa(p) : null;
-    if (links && links.google) {
-      const a = document.createElement('a');
-      a.className = 'os-acao'; a.href = links.google; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Mapa';
-      a.setAttribute('aria-label', 'Abrir ' + (p.nome || '') + ' no mapa');
+    if (p && acessoTxt(p)) { const l = document.createElement('div'); l.className = 'hj-acesso'; l.textContent = acessoTxt(p); d.appendChild(l); }
+    if (p && linksChegar(p)) {
+      const a = document.createElement('button');
+      a.type = 'button'; a.className = 'os-acao'; a.textContent = 'Como chegar';
+      a.setAttribute('aria-label', 'Como chegar em ' + (p.nome || ''));
+      a.addEventListener('click', () => abrirChegar(p.id));
       ac.appendChild(a);
     }
     const botao = (txt, fn, primaria, rotulo) => {
@@ -15076,8 +15083,8 @@
   }
   function chaveLinha(p) {
     const l = String(p.linha || '').trim(), c = String(p.cidade || '').trim();
-    const cid = normalizarBusca(c);   // linhas com o mesmo nome em cidades diferentes não se misturam
-    return l ? { chave: 'l:' + normalizarBusca(l) + '|' + cid, rotulo: l + (c ? ' · ' + c : ''), cid } : c ? { chave: 'c:' + cid, rotulo: c, cid } : { chave: '-', rotulo: 'Sem linha nem cidade', cid: '' };
+    const cid = chaveLugar(c);   // linhas com o mesmo nome em cidades diferentes não se misturam
+    return l ? { chave: 'l:' + chaveLugar(l) + '|' + cid, rotulo: l + (c ? ' · ' + c : ''), cid } : c ? { chave: 'c:' + cid, rotulo: c, cid } : { chave: '-', rotulo: 'Sem linha nem cidade', cid: '' };
   }
   function montarSugestao(tecId) {
     const hoje = todayISO(), lim15 = addDaysISO(hoje, REVISAO_ALERTA_DIAS);
@@ -15153,7 +15160,9 @@
         const comLivre = dias.filter(d => d.livre > 0);
         const dia = g.prio === 0
           ? (dias.find(d => cabe(d)) || comLivre[0])                                   // urgente: o quanto antes
-          : (dias.find(d => d.linhas.has(g.chave) && d.livre > 0)                       // a mesma linha no mesmo dia
+          : (dias.find(d => d.linhas.has(g.chave) && cabe(d))                            // a mesma linha no mesmo dia
+            || dias.find(d => d.linhas.has(g.chave) && d.livre > 0)
+            || (g.cid && (dias.find(d => chaveLugar(cidadeDoDia(tecId, d.data)) === g.cid && cabe(d)) || dias.find(d => chaveLugar(cidadeDoDia(tecId, d.data)) === g.cid && d.livre > 0)))   // o dia da região
             || (g.cid && (dias.find(d => d.cids.has(g.cid) && cabe(d)) || dias.find(d => d.cids.has(g.cid) && d.livre > 0)))   // a mesma cidade
             || dias.find(d => cabe(d) && !d.cids.size)                                  // um dia ainda vazio
             || dias.find(d => cabe(d))                                                  // o primeiro dia em que o grupo cabe inteiro
@@ -22330,7 +22339,7 @@
   const TITULO_TELA = {
     admin: 'Administração', setor: () => (SETOR[setorAberto] || {}).nome || 'Setor', preventivas: 'Plano preventivo', calctec: 'Calculadoras técnicas', estoque: 'Estoque', painel: 'Painel', ordens: 'Manutenção',
     mais: 'Mais', encaminhamentos: 'Tarefas', calc: () => modoCliente ? 'Calculadora de preço' : 'Calculadora de margem', historico: 'Histórico de cálculos', produtores: 'Produtores',
-    rota: 'Rota do dia', produtor: 'Produtor', vendas: 'Venda', 'venda-form': 'Registrar venda', venda: 'Venda', orcamento: 'Orçamento', leite: 'Média de leite',
+    rota: 'Rota do dia', mapa: 'Mapa dos produtores', produtor: 'Produtor', vendas: 'Venda', 'venda-form': 'Registrar venda', venda: 'Venda', orcamento: 'Orçamento', leite: 'Média de leite',
     medias: 'Médias de leite', pmls: 'Mais Leite Saudável'
   };
   const ACAO_TELA = {
@@ -25026,6 +25035,756 @@
   }
 
   apFaixas();
+
+  // =====================================================================
+  // CIDADES E LINHAS: a lista do cadastro (config/regioes, só o Administrador grava), o técnico de cada linha e os dias de
+  // região de cada técnico. O produtor continua guardando os nomes (cidade e linha): a lista junta os nomes guardados na
+  // config com os dos cadastros, então o que um técnico cadastra já aparece para os outros.
+  // config/regioes = { cidades: [{ nome, linhas: [{ nome, tecnicoId }] }], dias: { <técnico>: { <dia da semana 0–6>: cidade } } }
+  // =====================================================================
+  var regCfg = { cidades: [], dias: {} }, regDoBanco = false, regMemo = null;
+  // "Lh. São José", "linha sao jose" e "Linha  São José" são a mesma
+  const chaveLugar = s => normalizarBusca(s).replace(/[^a-z0-9 ]/g, ' ').trim().replace(/^(linha|lin|lh|ln)\s+(?=\S)/, '').replace(/\s+/g, '');
+  const limparLugar = s => String(s || '').trim().replace(/\s+/g, ' ');
+  function aplicarRegioes(doc) {
+    if (DEMO_ATIVO && regDoBanco === 'demo') return;   // na demonstração, o que foi mudado vale até fechar o app
+    regDoBanco = !!doc;
+    regCfg = { cidades: (doc && Array.isArray(doc.cidades) ? doc.cidades : []).filter(c => c && c.nome), dias: (doc && doc.dias && typeof doc.dias === 'object') ? doc.dias : {} };
+    regMemo = null;
+    if (!$('view-admin').hidden) renderRegioesAdmin();
+  }
+  // [{ chave, nome, n, nomes: Map(nome escrito → produtores), linhas: [{ nome, chave, n, tecnicoId, cfg }] }], em ordem alfabética
+  function listaRegioes() {
+    if (regMemo && regMemo.p === produtoresTodos && regMemo.c === regCfg) return regMemo.l;
+    const m = new Map();
+    const cid = nome => { const k = chaveLugar(nome); if (!m.has(k)) m.set(k, { chave: k, nome, cfg: false, n: 0, nomes: new Map(), lin: new Map() }); return m.get(k); };
+    regCfg.cidades.forEach(c => { const x = cid(limparLugar(c.nome)); x.cfg = true; (c.linhas || []).forEach(l => { const n = limparLugar(l && l.nome); if (n) x.lin.set(n, { nome: n, chave: chaveLugar(n), n: 0, tecnicoId: l.tecnicoId || null, cfg: true }); }); });
+    produtoresTodos.filter(naoArquivado).forEach(p => {
+      const c = String(p.cidade || '').trim(), l = String(p.linha || '').trim();
+      if (!c) return;
+      const x = cid(c);
+      x.n++; x.nomes.set(c, (x.nomes.get(c) || 0) + 1);
+      if (!l) return;
+      if (!x.lin.has(l)) x.lin.set(l, { nome: l, chave: chaveLugar(l), n: 0, tecnicoId: null, cfg: false });
+      x.lin.get(l).n++;
+    });
+    const l = [...m.values()].map(x => {
+      if (!x.cfg && x.nomes.size > 1) x.nome = [...x.nomes.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      return { chave: x.chave, nome: x.nome, cfg: x.cfg, n: x.n, nomes: x.nomes, linhas: [...x.lin.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true })) };
+    }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    regMemo = { p: produtoresTodos, c: regCfg, l };
+    return l;
+  }
+  const cidadeDaLista = nome => { const k = chaveLugar(nome); return k ? listaRegioes().find(c => c.chave === k) || null : null; };
+  // o nome como já está na lista (não cria "Linha São José" e "Lh. São José")
+  function cidadeDoNome(nome) { const t = limparLugar(nome), c = t && cidadeDaLista(t); return c ? c.nome : t; }
+  function linhaDoNome(cidade, nome) {
+    const t = limparLugar(nome), c = cidadeDaLista(cidade), k = chaveLugar(t);
+    const l = t && c ? c.linhas.filter(x => x.chave === k).sort((a, b) => b.n - a.n)[0] : null;
+    return l ? l.nome : t;
+  }
+  function podeNovoLugar() { return ehAdmin() || podeLancar('produtores'); }
+  async function gravarRegioes(cfg) {
+    regCfg = cfg; regMemo = null;
+    if (DEMO_ATIVO) { regDoBanco = 'demo'; renderRegioesAdmin(); avisoRapido('Salvo (só na demonstração).'); return true; }
+    const r = await gravar('set', 'config/regioes', { ...cfg, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
+    renderRegioesAdmin();
+    if (r && r.recusado) { avisar('Só o Administrador muda as cidades e linhas.'); return false; }
+    registrarAtividade('editou', 'configuracoes', '', 'Cidades e linhas');
+    avisoRapido('Salvo.');
+    return true;
+  }
+  // a config com tudo o que está na lista hoje (a primeira gravação já leva o que veio dos cadastros)
+  function cfgDaLista() {
+    return { cidades: listaRegioes().map(c => ({ nome: c.nome, linhas: c.linhas.map(l => ({ nome: l.nome, tecnicoId: l.tecnicoId || null })) })), dias: clonar(regCfg.dias || {}) };
+  }
+  // cadastro salvo com um lugar novo: o Administrador já guarda na lista (dos outros, vale o próprio cadastro)
+  function guardarLugarNovo(cidade, linha) {
+    if (!ehAdmin() || !cidade || !regDoBanco) return;
+    const c = regCfg.cidades.find(x => chaveLugar(x.nome) === chaveLugar(cidade)), kl = chaveLugar(linha);
+    if (c && (!kl || (c.linhas || []).some(l => chaveLugar(l.nome) === kl))) return;
+    const cfg = clonar(regCfg);
+    let d = cfg.cidades.find(x => chaveLugar(x.nome) === chaveLugar(cidade));
+    if (!d) { d = { nome: cidade, linhas: [] }; cfg.cidades.push(d); }
+    if (kl) d.linhas = (d.linhas || []).concat({ nome: linha, tecnicoId: null });
+    gravarRegioes(cfg);
+  }
+
+  // ---------- escolha da cidade e da linha no cadastro ----------
+  const LUGAR_NOVO = '__nova';
+  function campoLugar(idC, idL) {
+    const sc = $(idC), sl = $(idL), nc = $(idC + '-nova'), nl = $(idL + '-nova');
+    const encher = (sel, vazio, nomes, atual, novo) => {
+      sel.innerHTML = '';
+      const op = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+      op('', vazio);
+      if (atual && atual !== LUGAR_NOVO && !nomes.includes(atual)) nomes = nomes.concat(atual);   // como está no cadastro
+      nomes.forEach(n => op(n, n));
+      if (podeNovoLugar()) op(LUGAR_NOVO, novo);
+      sel.value = atual || '';
+      if (sel.selectedIndex < 0) sel.value = '';
+    };
+    const cidade = () => sc.value === LUGAR_NOVO ? cidadeDoNome(nc.value) : sc.value;
+    const linhas = atual => { const c = cidadeDaLista(cidade()); encher(sl, 'Escolha a linha', c ? [...new Set(c.linhas.map(l => l.nome))] : [], atual, '+ Nova linha'); nl.hidden = sl.value !== LUGAR_NOVO; };
+    const foco = el => setTimeout(() => el.focus(), 30);
+    sc.addEventListener('change', () => { nc.hidden = sc.value !== LUGAR_NOVO; linhas(''); if (!nc.hidden) { nc.value = ''; foco(nc); } });
+    nc.addEventListener('change', () => linhas(sl.value));
+    sl.addEventListener('change', () => { nl.hidden = sl.value !== LUGAR_NOVO; if (!nl.hidden) { nl.value = ''; foco(nl); } });
+    return {
+      set(c, l) { c = String(c || '').trim(); l = String(l || '').trim(); encher(sc, 'Escolha a cidade', listaRegioes().map(x => x.nome), c, '+ Nova cidade'); nc.hidden = true; nc.value = ''; nl.value = ''; linhas(l); },
+      get() { const c = cidade(); return { cidade: c, linha: sl.value === LUGAR_NOVO ? linhaDoNome(c, nl.value) : sl.value }; }
+    };
+  }
+  const lugarPf = campoLugar('produtor-cidade-input', 'produtor-linha-input'), lugarCr = campoLugar('cr-cidade', 'cr-linha');
+
+  // ---------- Administração → Cidades e linhas ----------
+  var regAbertas = new Set();
+  function opcoesTecnico(sel, atual, vazio) {
+    preencherTecnicos(sel, atual || '');
+    sel.options[0].textContent = vazio;
+  }
+  function renderRegioesAdmin() {
+    const box = $('reg-lista');
+    if (!box || !ehAdmin()) return;
+    box.innerHTML = '';
+    const lista = listaRegioes();
+    if (!lista.length) { const v = document.createElement('div'); v.className = 'leite-ficha-sub'; v.textContent = 'Nenhuma cidade ainda. Toque em + Cidade.'; box.appendChild(v); }
+    lista.forEach(c => {
+      const d = document.createElement('details');
+      d.className = 'reg-cid'; d.dataset.cid = c.chave; d.open = regAbertas.has(c.chave);
+      d.addEventListener('toggle', () => { if (d.open) regAbertas.add(c.chave); else regAbertas.delete(c.chave); });
+      const s = document.createElement('summary'); s.textContent = c.nome;
+      const r = document.createElement('span'); r.textContent = plural(c.linhas.length, 'linha', 'linhas') + ' · ' + plural(c.n, 'produtor', 'produtores'); s.appendChild(r);
+      d.appendChild(s);
+      c.linhas.forEach(l => {
+        const row = document.createElement('div'); row.className = 'reg-lin';
+        const nome = document.createElement('div'); nome.className = 'reg-lin-nome'; nome.textContent = l.nome;
+        const sub = document.createElement('small'); sub.textContent = plural(l.n, 'produtor', 'produtores'); nome.appendChild(sub);
+        const sel = document.createElement('select'); opcoesTecnico(sel, l.tecnicoId, 'Sem técnico'); sel.setAttribute('aria-label', 'Técnico de ' + l.nome + ', ' + c.nome);
+        sel.addEventListener('change', () => { const cfg = cfgDaLista(); cfg.cidades.find(x => x.nome === c.nome).linhas.find(x => x.nome === l.nome).tecnicoId = sel.value || null; gravarRegioes(cfg); });
+        row.append(nome, sel);
+        if (!l.n) {
+          const x = document.createElement('button'); x.type = 'button'; x.className = 'bloco-editar'; x.textContent = 'Tirar'; x.setAttribute('aria-label', 'Tirar ' + l.nome + ' da lista');
+          x.addEventListener('click', () => { const cfg = cfgDaLista(), y = cfg.cidades.find(z => z.nome === c.nome); y.linhas = y.linhas.filter(z => z.nome !== l.nome); gravarRegioes(cfg); });
+          row.appendChild(x);
+        }
+        d.appendChild(row);
+      });
+      const f = document.createElement('div'); f.className = 'reg-nova';
+      const inp = document.createElement('input'); inp.type = 'text'; inp.placeholder = 'Nova linha de ' + c.nome; inp.autocomplete = 'off'; inp.setAttribute('aria-label', 'Nova linha de ' + c.nome);
+      const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'btn-secondary'; ok.textContent = '+ Nova linha';
+      ok.addEventListener('click', () => {
+        const n = limparLugar(inp.value);
+        if (!n) { inp.focus(); return; }
+        const ja = c.linhas.find(l => l.chave === chaveLugar(n));
+        if (ja) { avisar('Já existe: ' + ja.nome + '.'); return; }
+        const cfg = cfgDaLista(); cfg.cidades.find(x => x.nome === c.nome).linhas.push({ nome: n, tecnicoId: null }); gravarRegioes(cfg);
+      });
+      f.append(inp, ok); d.appendChild(f);
+      if (!c.n) {
+        const x = document.createElement('button'); x.type = 'button'; x.className = 'bloco-editar'; x.textContent = 'Tirar a cidade da lista';
+        x.addEventListener('click', async () => { if (await confirmar('Tirar ' + c.nome + ' da lista? Nenhum produtor está nela.', 'Tirar')) { const cfg = cfgDaLista(); cfg.cidades = cfg.cidades.filter(y => y.nome !== c.nome); gravarRegioes(cfg); } });
+        d.appendChild(x);
+      }
+      box.appendChild(d);
+    });
+    renderDiasRegiao(lista);
+  }
+  const DIAS_REGIAO = [[1, 'Segunda'], [2, 'Terça'], [3, 'Quarta'], [4, 'Quinta'], [5, 'Sexta'], [6, 'Sábado']];
+  function renderDiasRegiao(lista) {
+    const box = $('reg-dias');
+    box.innerHTML = '';
+    tecnicosManut().map(u => ({ id: u.id, nome: nomeReal(u.id) || 'Técnico' })).sort((a, b) => a.nome.localeCompare(b.nome)).forEach(t => {
+      const doTec = (regCfg.dias || {})[t.id] || {}, d = document.createElement('details');
+      d.className = 'reg-cid'; d.dataset.tec = t.id; d.open = regAbertas.has('t:' + t.id);
+      d.addEventListener('toggle', () => { if (d.open) regAbertas.add('t:' + t.id); else regAbertas.delete('t:' + t.id); });
+      const s = document.createElement('summary'); s.textContent = t.nome;
+      const r = document.createElement('span'); r.textContent = DIAS_REGIAO.filter(([k]) => doTec[k]).map(([k, n]) => n.slice(0, 3).toLowerCase() + ' ' + doTec[k]).join(', ') || 'sem dias'; s.appendChild(r);
+      d.appendChild(s);
+      DIAS_REGIAO.forEach(([k, n]) => {
+        const row = document.createElement('div'); row.className = 'reg-dia';
+        const rot = document.createElement('span'); rot.textContent = n;
+        const sel = document.createElement('select'); sel.setAttribute('aria-label', 'Cidade de ' + t.nome + ' na ' + n.toLowerCase());
+        [''].concat(lista.map(c => c.nome)).concat(doTec[k] && !lista.some(c => c.nome === doTec[k]) ? [doTec[k]] : []).forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v || '—'; sel.appendChild(o); });
+        sel.value = doTec[k] || '';
+        sel.addEventListener('change', () => { const cfg = cfgDaLista(), x = { ...(cfg.dias[t.id] || {}) }; if (sel.value) x[k] = sel.value; else delete x[k]; cfg.dias[t.id] = x; gravarRegioes(cfg); });
+        row.append(rot, sel); d.appendChild(row);
+      });
+      box.appendChild(d);
+    });
+  }
+  $('adm-sec-regioes').addEventListener('toggle', () => { if ($('adm-sec-regioes').open) renderRegioesAdmin(); });
+  $('reg-nova-cidade').addEventListener('click', () => { const f = $('reg-cidade-form'); f.hidden = !f.hidden; if (!f.hidden) { $('reg-cidade-nome').value = ''; $('reg-cidade-nome').focus(); } });
+  $('reg-cidade-ok').addEventListener('click', () => {
+    const n = limparLugar($('reg-cidade-nome').value);
+    if (!n) { $('reg-cidade-nome').focus(); return; }
+    const ja = cidadeDaLista(n);
+    if (ja) { avisar('Já existe: ' + ja.nome + '.'); return; }
+    const cfg = cfgDaLista(); cfg.cidades.push({ nome: n, linhas: [] });
+    $('reg-cidade-form').hidden = true;
+    gravarRegioes(cfg);
+  });
+
+  // ---------- juntar linhas (e cidades) repetidas: só depois de confirmar ----------
+  function parecidos(a, b) {
+    if (a === b) return true;
+    return !/\d/.test(a + b) && Math.min(a.length, b.length) >= 7 && distanciaTexto(a, b) <= 1;
+  }
+  function gruposParecidos(l) {
+    const gs = [];
+    l.forEach(x => { const g = gs.find(g => g.some(y => parecidos(x.chave, y.chave))); if (g) g.push(x); else gs.push([x]); });
+    return gs.filter(g => g.length > 1);
+  }
+  function repetidos() {
+    const out = [], cs = listaRegioes();
+    const cids = cs.flatMap(c => (c.nomes.size ? [...c.nomes.entries()].map(([nome, n]) => ({ nome, n })) : [{ nome: c.nome, n: 0 }]).concat(c.nomes.size && !c.nomes.has(c.nome) ? [{ nome: c.nome, n: 0 }] : []).map(x => ({ ...x, chave: c.chave })));
+    gruposParecidos(cids).forEach(g => out.push({ tipo: 'cidade', g }));
+    cs.forEach(c => gruposParecidos(c.linhas).forEach(g => out.push({ tipo: 'linha', cidade: c, g })));
+    return out;
+  }
+  function juntarLugares(r, fica) {
+    const outros = new Set(r.g.map(x => x.nome).filter(n => n !== fica));
+    let n = 0;
+    produtoresTodos.forEach(p => {
+      if (r.tipo === 'linha') { if (chaveLugar(p.cidade) === r.cidade.chave && outros.has(String(p.linha || '').trim())) { updateProdutor(p.id, { linha: fica }); n++; } }
+      else if (outros.has(String(p.cidade || '').trim())) { updateProdutor(p.id, { cidade: fica }); n++; }
+    });
+    // na lista guardada, o nome que saiu vira o que ficou (com o técnico e os dias)
+    const cfg = clonar(regCfg);
+    if (r.tipo === 'linha') {
+      const c = cfg.cidades.find(x => chaveLugar(x.nome) === r.cidade.chave);
+      if (c) {
+        const tec = ((c.linhas || []).find(l => l.nome === fica) || {}).tecnicoId || ((c.linhas || []).find(l => outros.has(l.nome) && l.tecnicoId) || {}).tecnicoId || null;
+        c.linhas = (c.linhas || []).filter(l => l.nome !== fica && !outros.has(l.nome)).concat({ nome: fica, tecnicoId: tec });
+      }
+    } else {
+      const velhas = cfg.cidades.filter(x => x.nome === fica || outros.has(x.nome)), linhas = [];
+      velhas.forEach(x => (x.linhas || []).forEach(l => { if (!linhas.some(y => y.nome === l.nome)) linhas.push(l); }));
+      if (velhas.length) cfg.cidades = cfg.cidades.filter(x => !velhas.includes(x)).concat({ nome: fica, linhas });
+      Object.values(cfg.dias || {}).forEach(d => Object.keys(d).forEach(k => { if (outros.has(d[k])) d[k] = fica; }));
+    }
+    if (JSON.stringify(cfg) !== JSON.stringify(regCfg)) gravarRegioes(cfg);
+    regMemo = null;
+    registrarAtividade('editou', 'configuracoes', '', 'Juntou ' + [...outros].join(', ') + ' em ' + fica);
+    return n;
+  }
+  function pintarJuntar() {
+    const box = $('jl-lista'), l = repetidos();
+    box.innerHTML = '';
+    if (!l.length) { const v = document.createElement('div'); v.className = 'picker-vazio'; v.textContent = 'Nenhum nome repetido.'; box.appendChild(v); }
+    l.forEach((r, gi) => {
+      const d = document.createElement('div'); d.className = 'jl-grupo';
+      const t = document.createElement('div'); t.className = 'section-label'; t.style.marginTop = '0'; t.textContent = r.tipo === 'cidade' ? 'Cidade' : 'Linha em ' + r.cidade.nome; d.appendChild(t);
+      const ord = r.g.slice().sort((a, b) => b.n - a.n);
+      ord.forEach((x, i) => {
+        const lb = document.createElement('label'), inp = document.createElement('input'), s = document.createElement('span');
+        inp.type = 'radio'; inp.name = 'jl' + gi; inp.value = x.nome; inp.checked = i === 0;
+        s.textContent = x.nome + ' (' + plural(x.n, 'produtor', 'produtores') + ')';
+        lb.append(inp, s); d.appendChild(lb);
+      });
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn-secondary'; b.textContent = 'Juntar';
+      b.addEventListener('click', async () => {
+        const fica = d.querySelector('input:checked').value, saem = r.g.map(x => x.nome).filter(n => n !== fica);
+        if (!(await confirmar('Trocar ' + saem.map(n => '"' + n + '"').join(', ') + ' por "' + fica + '" no cadastro dos produtores? O resto do cadastro não muda.', 'Juntar'))) return;
+        const n = juntarLugares(r, fica);
+        avisoRapido(plural(n, 'produtor atualizado', 'produtores atualizados') + '.');
+        setTimeout(() => { pintarJuntar(); renderRegioesAdmin(); }, 60);
+      });
+      d.appendChild(b);
+      box.appendChild(d);
+    });
+  }
+  $('reg-juntar').addEventListener('click', () => { if (!ehAdmin()) return; pintarJuntar(); $('modal-juntar').hidden = false; });
+  $('jl-fechar').addEventListener('click', () => { $('modal-juntar').hidden = true; });
+
+  // ---------- técnico da linha e dia da região ----------
+  function tecnicoDaLinha(p) {
+    if (!p || !p.linha) return null;
+    const c = cidadeDaLista(p.cidade), k = chaveLugar(p.linha), l = c && c.linhas.find(x => x.chave === k && x.tecnicoId);
+    return l && tecnicosManut().some(u => u.id === l.tecnicoId) ? l.tecnicoId : null;
+  }
+  const cidadeDoDia = (tecId, iso) => ((regCfg.dias || {})[tecId] || {})[diaSemanaISO(iso)] || '';
+  // o próximo dia (a partir de amanhã) em que o técnico vai na cidade do produtor
+  function proximoDiaDaRegiao(p, tecId) {
+    const k = p && chaveLugar(p.cidade);
+    if (!k || !tecId) return '';
+    for (let i = 1, d = todayISO(); i <= 14; i++) { const x = addDaysISO(d, i); if (chaveLugar(cidadeDoDia(tecId, x)) === k) return x; }
+    return '';
+  }
+
+  // =====================================================================
+  // APROVEITAR A LINHA: o que mais tem para fazer na mesma linha
+  // =====================================================================
+  const LINHA_REV_DIAS = 30;
+  // revisões vencidas e vencendo em 30 dias, chamados sem data e anotações dos produtores de uma linha
+  function itensDaLinha(chave, semPid) {
+    const hoje = todayISO(), lim = addDaysISO(hoje, REVISAO_ALERTA_DIAS), ate = addDaysISO(hoje, LINHA_REV_DIAS), tem = new Set(), out = [];
+    const vis = osVisiveis();
+    vis.forEach(o => { if (osAtiva(o) && !osEsquecida(o) && (tipoOS(o) === 'preventiva' || (o.agendadaPara >= hoje && o.agendadaPara <= lim))) tem.add(o.produtorId); });
+    const daLinha = new Map(produtores.filter(p => p.id !== semPid && situacaoDe(p) !== 'inativo' && chaveLinha(p).chave === chave).map(p => [p.id, p]));
+    daLinha.forEach(p => {
+      if (!p.proximaRevisao || p.proximaRevisao > ate || tem.has(p.id) || !atividadesDoProdutor(p).includes('leite')) return;
+      out.push({ k: 'rev:' + p.id, tipo: 'revisao', p, txt: proximaStatus(p.proximaRevisao).txt, ordem: p.proximaRevisao < hoje ? 1 : 2 });
+    });
+    vis.filter(o => statusOS(o) === 'aberta' && !o.agendadaPara && daLinha.has(o.produtorId)).forEach(o =>
+      out.push({ k: 'os:' + o.id, tipo: 'chamado', p: daLinha.get(o.produtorId), o, txt: (o.urgencia === 'urgente' ? 'Chamado urgente' : 'Chamado') + ' ' + numOS(o.numero) + (o.motivo ? ': ' + resumoCurto(o.motivo) : ''), ordem: o.urgencia === 'urgente' ? 0 : 1 }));
+    if (podeAnotar()) anotacoesAbertas().forEach(an => {
+      const r = interpretarAnotacao(an.texto, an.criadoEm ? isoDeData(new Date(an.criadoEm)) : hoje), p = daLinha.get(r.produtorId);
+      if (p) out.push({ k: 'an:' + an.id, tipo: 'anotacao', p, an, r, txt: 'Anotação: ' + an.texto, ordem: 3 });
+    });
+    return out.sort((a, b) => a.ordem - b.ordem || (a.p.nome || '').localeCompare(b.p.nome || ''));
+  }
+  function resumoDaLinha(l) {
+    const n = t => l.filter(x => x.tipo === t).length;
+    return [n('revisao') ? n('revisao') + ' com revisão vencida ou vencendo em 30 dias' : '', n('chamado') ? plural(n('chamado'), 'chamado sem data', 'chamados sem data') : '', n('anotacao') ? plural(n('anotacao'), 'anotação', 'anotações') : ''].filter(Boolean).join(', ');
+  }
+  function pintarItensDaLinha(box, l, marcados, aoMudar) {
+    box.innerHTML = '';
+    l.forEach(x => {
+      const lb = document.createElement('label'), c = document.createElement('input'), s = document.createElement('span'), sub = document.createElement('small');
+      lb.className = 'ln-item';
+      c.type = 'checkbox'; c.checked = marcados.has(x.k);
+      c.addEventListener('change', () => { if (c.checked) marcados.add(x.k); else marcados.delete(x.k); aoMudar(); });
+      s.textContent = x.p.nome || 'Produtor'; sub.textContent = x.txt; s.appendChild(sub);
+      lb.append(c, s);
+      box.appendChild(lb);
+    });
+  }
+  // cada item vira uma OS agendada no mesmo dia e período, com o técnico escolhido
+  async function agendarItensDaLinha(l, base) {
+    let n = 0;
+    for (const x of l) {
+      const b = { status: 'agendada', agendadaPara: base.data, agendadaPeriodo: base.periodo || '', agendadaHora: '', tecnicoId: base.tecnicoId || null };
+      if (x.tipo === 'chamado') await gravarAgendamento(x.p.id, x.o, { ...b, tipo: tipoOS(x.o), categoria: x.o.categoria || 'ordenha', motivo: x.o.motivo || '', urgencia: x.o.urgencia === 'urgente' ? 'urgente' : 'normal' });
+      else if (x.tipo === 'revisao') {
+        const id = 'sg_' + x.p.id + '_' + base.data.replace(/-/g, '');   // o mesmo id da sugestão: não duplica
+        await gravarAgendamento(x.p.id, null, { ...b, tipo: 'preventiva', categoria: 'ordenha', motivo: 'Revisão preventiva da ordenhadeira (6 meses).', urgencia: 'normal' }, ordensIndice.some(o => o.id === id) ? {} : { id });
+      } else await gravarAgendamento(x.p.id, null, { ...b, tipo: x.r.tipo, categoria: x.r.categoria, motivo: x.r.motivo || x.an.texto, urgencia: x.r.urgente ? 'urgente' : 'normal' }, { anotacaoId: x.an.id, id: 'an_' + x.an.id });
+      n++;
+    }
+    return n;
+  }
+  // ---------- na janela de agendar: "Na linha também: …" ----------
+  var agLn = { pid: null, l: [], sel: new Set() };
+  function pintarAgLinha() {
+    const a = ag, box = $('ag-linha'), p = a && a.pid ? produtorPorId(a.pid) : null;
+    const mostra = !!p && chaveLinha(p).chave !== '-' && (!a.modo || a.modo === 'dia');
+    if (!mostra) { box.hidden = true; return; }
+    if (agLn.pid !== p.id) { agLn = { pid: p.id, l: itensDaLinha(chaveLinha(p).chave, p.id), sel: new Set() }; agLn.l.forEach(x => agLn.sel.add(x.k)); box.querySelector('details').open = false; }
+    box.hidden = !agLn.l.length;
+    if (!agLn.l.length) return;
+    $('ag-linha-txt').textContent = 'Na ' + chaveLinha(p).rotulo + ' também: ' + resumoDaLinha(agLn.l) + '.';
+    const botao = () => { const n = agLn.sel.size; $('ag-linha-btn').disabled = !n; $('ag-linha-btn').textContent = n === agLn.l.length ? 'Agendar todos no mesmo dia (' + n + ')' : 'Agendar ' + n + ' no mesmo dia'; };
+    pintarItensDaLinha($('ag-linha-lista'), agLn.l, agLn.sel, botao);
+    botao();
+  }
+  $('ag-linha-btn').addEventListener('click', async () => {
+    const a = ag;
+    if (!a) return;
+    if (!a.data) { avisar('Escolha o dia.'); return; }
+    const l = agLn.l.filter(x => agLn.sel.has(x.k)), tec = (ehAdmin() && $('ag-tecnico').value) || a.tecnicoId || viewerId || null;
+    const periodo = a.periodo === 'manha' || a.periodo === 'tarde' ? a.periodo : a.periodo === 'hora' && horaValida(a.hora) ? (a.hora < '12:00' ? 'manha' : 'tarde') : '';
+    if (!l.length || !(await confirmar('Agendar ' + plural(l.length, 'visita', 'visitas') + ' para ' + DIAS_CURTO[diaSemanaISO(a.data)].toLowerCase() + ' ' + ddmmISO(a.data) + (periodo ? ', de ' + PERIODOS[periodo] : '') + '? A visita desta janela você agenda no botão de baixo.', 'Agendar'))) return;
+    const b = $('ag-linha-btn');
+    b.disabled = true;
+    const n = await agendarItensDaLinha(l, { data: a.data, periodo, tecnicoId: tec });
+    agLn.pid = null;
+    avisoRapido(plural(n, 'visita agendada', 'visitas agendadas') + '.');
+    if (ag === a) pintarAgLinha();
+  });
+  // ---------- Manutenção → Montar o dia da linha ----------
+  var ml = null;
+  function encherSelect(sel, l, atual) {
+    sel.innerHTML = '';
+    l.forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); });
+    sel.value = l.some(([v]) => v === atual) ? atual : (l[0] ? l[0][0] : '');
+  }
+  function linhasComProdutor() {
+    const m = new Map();
+    produtores.filter(p => situacaoDe(p) !== 'inativo').forEach(p => { const k = chaveLinha(p); if (k.chave === '-') return; if (!m.has(k.chave)) m.set(k.chave, { ...k, cidade: String(p.cidade || '').trim() || 'Sem cidade', linha: String(p.linha || '').trim() || 'Sem linha' }); });
+    return [...m.values()].sort((a, b) => a.cidade.localeCompare(b.cidade, 'pt-BR') || a.linha.localeCompare(b.linha, 'pt-BR', { numeric: true }));
+  }
+  function abrirMontar(chave) {
+    if (!podeLancar('visitas')) { avisar('Você não tem permissão para agendar visitas.'); return; }
+    const l = linhasComProdutor();
+    if (!l.length) { avisar('Nenhum produtor com cidade ou linha no cadastro.'); return; }
+    const x = l.find(y => y.chave === chave) || l[0];
+    ml = { linhas: l, cid: x.cid, chave: x.chave, l: [], sel: new Set() };
+    encherSelect($('ml-cidade'), [...new Map(l.map(y => [y.cid, y.cidade])).entries()], x.cid);
+    $('ml-dia').min = todayISO();
+    $('ml-dia').value = proximosDiasUteis(todayISO(), 1)[0] || addDaysISO(todayISO(), 1);
+    $('ml-tec-field').hidden = !ehAdmin();
+    if (ehAdmin()) preencherTecnicos($('ml-tecnico'), viewerId || '');
+    mlLinhas();
+    $('modal-montar').hidden = false;
+  }
+  function mlLinhas() {
+    const da = ml.linhas.filter(y => y.cid === ml.cid);
+    encherSelect($('ml-linha'), da.map(y => [y.chave, y.linha + (itensDaLinha(y.chave).length ? ' (' + itensDaLinha(y.chave).length + ')' : '')]), ml.chave);
+    ml.chave = $('ml-linha').value;
+    mlItens();
+  }
+  function mlTec() { return (ehAdmin() && $('ml-tecnico').value) || viewerId || null; }
+  function mlItens() {
+    ml.l = itensDaLinha(ml.chave);
+    ml.sel = new Set(ml.l.map(x => x.k));
+    const um = produtores.find(p => chaveLinha(p).chave === ml.chave), tec = tecnicoDaLinha(um);
+    if (ehAdmin() && tec) $('ml-tecnico').value = tec;
+    const dia = proximoDiaDaRegiao(um, mlTec());
+    if (dia) $('ml-dia').value = dia;
+    mlPintar();
+  }
+  function mlPintar() {
+    const um = produtores.find(p => chaveLinha(p).chave === ml.chave), dia = proximoDiaDaRegiao(um, mlTec());
+    $('ml-regiao').hidden = !dia;
+    if (dia) $('ml-regiao').textContent = 'Dia de ' + um.cidade + ': ' + DIAS_CURTO[diaSemanaISO(dia)].toLowerCase() + ' ' + ddmmISO(dia) + '.';
+    $('ml-resumo').textContent = ml.l.length ? 'Desmarque o que não vai.' : 'Nada para fazer nesta linha agora.';
+    const botao = () => { $('ml-agendar').disabled = !ml.sel.size; $('ml-agendar').textContent = ml.sel.size ? 'Agendar ' + ml.sel.size : 'Agendar'; };
+    pintarItensDaLinha($('ml-lista'), ml.l, ml.sel, botao);
+    botao();
+  }
+  $('os-montar').addEventListener('click', () => abrirMontar());
+  $('ml-cidade').addEventListener('change', () => { ml.cid = $('ml-cidade').value; ml.chave = ''; mlLinhas(); });
+  $('ml-linha').addEventListener('change', () => { ml.chave = $('ml-linha').value; mlItens(); });
+  $('ml-tecnico').addEventListener('change', mlPintar);
+  $('ml-fechar').addEventListener('click', () => { ml = null; $('modal-montar').hidden = true; });
+  $('ml-agendar').addEventListener('click', async () => {
+    const l = ml.l.filter(x => ml.sel.has(x.k)), data = $('ml-dia').value;
+    if (!(data >= todayISO())) { avisar('Escolha um dia de hoje em diante.'); return; }
+    const rot = (ml.linhas.find(y => y.chave === ml.chave) || {}).rotulo || '';
+    if (!(await confirmar('Agendar ' + plural(l.length, 'visita', 'visitas') + ' na ' + rot + ' para ' + DIAS_CURTO[diaSemanaISO(data)].toLowerCase() + ' ' + ddmmISO(data) + '?', 'Agendar'))) return;
+    $('ml-agendar').disabled = true;
+    const n = await agendarItensDaLinha(l, { data, periodo: $('ml-periodo').value, tecnicoId: mlTec() });
+    ml = null;
+    $('modal-montar').hidden = true;
+    avisoRapido(plural(n, 'visita agendada', 'visitas agendadas') + ' para ' + ddmmISO(data) + '.');
+  });
+  // ---------- "Agrupar por linha" (lembrado neste aparelho) ----------
+  const AGRUPAR_KEY = 'auriverde_agrupar_linha';
+  const agrupar = k => !!(lerLS(AGRUPAR_KEY, {}) || {})[k];
+  function ligarAgrupar(id, k, refazer) {
+    const b = $(id), pintar = () => { const on = agrupar(k); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? '✓ Agrupado por linha' : 'Agrupar por linha'; };
+    b.addEventListener('click', e => { e.preventDefault(); gravarLS(AGRUPAR_KEY, { ...(lerLS(AGRUPAR_KEY, {}) || {}), [k]: !agrupar(k) }); pintar(); refazer(); });
+    pintar();
+  }
+  ligarAgrupar('an-agrupar', 'agendar', () => renderListaAnotacoes());
+  ligarAgrupar('hm-prev-agrupar', 'revisoes', () => renderHomeManut());
+  // [{ chave, rotulo, l }] da linha com mais coisas para a com menos; sem linha por último
+  function porLinha(l, produtorDe) {
+    const m = new Map();
+    l.forEach(x => { const p = produtorDe(x), k = p ? chaveLinha(p) : { chave: '~', rotulo: 'Sem produtor' }; if (!m.has(k.chave)) m.set(k.chave, { chave: k.chave, rotulo: k.rotulo, l: [] }); m.get(k.chave).l.push(x); });
+    const peso = g => (g.chave === '~' ? 2 : g.chave === '-' ? 1 : 0);
+    return [...m.values()].sort((a, b) => peso(a) - peso(b) || b.l.length - a.l.length || a.rotulo.localeCompare(b.rotulo, 'pt-BR'));
+  }
+  function pintarAgendarPorLinha(box, itens) {
+    const soltos = itens.flatMap(x => x.g ? x.g.l.map(p => ({ rev: p })) : [x]);
+    porLinha(soltos, x => x.rev || (x.o ? produtorPorId(x.o.produtorId) : x.r && x.r.produtorId ? produtorPorId(x.r.produtorId) : null)).forEach(g => {
+      const cab = document.createElement('div'), t = document.createElement('b'), ch = 'ln:' + g.chave, aberto = anGruposAbertos.has(ch);
+      cab.className = 'an-linha-cab'; cab.dataset.linha = g.chave; t.textContent = g.rotulo + ' (' + g.l.length + ')';
+      cab.appendChild(t);
+      const botao = (txt, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao ' + (cls || ''); b.textContent = txt; b.setAttribute('aria-label', txt + ': ' + g.rotulo); b.addEventListener('click', fn); cab.appendChild(b); return b; };
+      if (g.chave !== '~' && g.chave !== '-' && podeLancar('visitas')) botao('Montar o dia', () => abrirMontar(g.chave), 'primaria');
+      botao(aberto ? 'Fechar' : 'Ver', () => { if (aberto) anGruposAbertos.delete(ch); else anGruposAbertos.add(ch); renderListaAnotacoes(); }).setAttribute('aria-expanded', aberto ? 'true' : 'false');
+      box.appendChild(cab);
+      if (aberto) { const d = document.createElement('div'); d.className = 'an-grupo'; g.l.forEach(x => d.appendChild(x.rev ? linhaDaRevisao(x.rev) : linhaParaAgendar(x))); box.appendChild(d); }
+    });
+  }
+
+  // =====================================================================
+  // ACHAR O PRODUTOR: localização, como chegar, acesso e horário da ordenha.
+  // Nada disso vai para o PDF nem para o produtor; só sai em "Mandar localização", quando o técnico escolhe.
+  // =====================================================================
+  const GPS_PRECISAO_M = 100;
+  const temGps = p => !!p && p.lat != null && p.lng != null;
+  const temLocal = p => temGps(p) || (!!p && ehLinkSeguro(p.localizacao));
+  const horasOrdenha = p => (p && Array.isArray(p.horariosOrdenha) ? p.horariosOrdenha : []).filter(horaValida);
+  const ordenhaTxt = p => horasOrdenha(p).length ? 'Ordenha às ' + horasOrdenha(p).join(' e ') : '';
+  const acessoTxt = p => [p && p.avisosAcesso, ordenhaTxt(p)].filter(Boolean).join(' · ');
+  // sem GPS: cidade + linha + referência
+  function enderecoTexto(p) { return [p.referencia, p.linha, p.cidade, p.estado].map(x => String(x || '').trim()).filter(Boolean).join(', '); }
+  function linksChegar(p) {
+    if (temGps(p)) return { google: 'https://www.google.com/maps/dir/?api=1&destination=' + p.lat + ',' + p.lng, waze: 'https://waze.com/ul?ll=' + p.lat + ',' + p.lng + '&navigate=yes', ver: 'https://www.google.com/maps/search/?api=1&query=' + p.lat + ',' + p.lng };
+    if (p && ehLinkSeguro(p.localizacao)) return { google: p.localizacao.trim(), waze: p.cidade ? 'https://waze.com/ul?q=' + encodeURIComponent(enderecoTexto(p)) + '&navigate=yes' : '', ver: p.localizacao.trim() };
+    if (!p || !(p.cidade || p.linha)) return null;
+    const q = encodeURIComponent(enderecoTexto(p));
+    return { google: 'https://www.google.com/maps/dir/?api=1&destination=' + q, waze: 'https://waze.com/ul?q=' + q + '&navigate=yes', ver: 'https://www.google.com/maps/search/?api=1&query=' + q };
+  }
+  var cgPid = null;
+  function abrirChegar(pid) {
+    const p = produtorPorId(pid), l = linksChegar(p);
+    if (!l) { avisar('Este produtor não tem localização, cidade nem linha no cadastro.'); return; }
+    cgPid = pid;
+    $('cg-titulo').textContent = 'Como chegar: ' + (p.nome || '');
+    $('cg-txt').textContent = [localDoProdutor(p), p.referencia ? 'Referência: ' + p.referencia : '', p.avisosAcesso ? 'Acesso: ' + p.avisosAcesso : '', ordenhaTxt(p), temLocal(p) ? '' : 'Sem localização no cadastro: vai pela cidade, linha e referência.'].filter(Boolean).join('\n');
+    $('cg-google').href = l.google;
+    $('cg-waze').hidden = !l.waze;
+    if (l.waze) $('cg-waze').href = l.waze;
+    $('modal-chegar').hidden = false;
+  }
+  function textoLocal(p) {
+    const l = linksChegar(p);
+    return [p.nome, localDoProdutor(p), l ? l.ver : '', p.referencia ? 'Referência: ' + p.referencia : '', p.avisosAcesso ? 'Acesso: ' + p.avisosAcesso : ''].filter(Boolean).join('\n');
+  }
+  // o técnico escolhe para quem mandar no WhatsApp
+  async function mandarLocal(pid) {
+    const p = produtorPorId(pid);
+    if (!p) return;
+    const txt = textoLocal(p), w = window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank');
+    if (w) { try { w.opener = null; } catch (e) {} return; }
+    try { await navigator.clipboard.writeText(txt); avisoRapido('Não abriu o WhatsApp: a mensagem foi copiada.'); } catch (e) { avisar('Copie a mensagem:\n\n' + txt); }
+  }
+  $('cg-fechar').addEventListener('click', () => { $('modal-chegar').hidden = true; });
+  ['cg-google', 'cg-waze'].forEach(id => $(id).addEventListener('click', () => { $('modal-chegar').hidden = true; }));
+  $('cg-mandar').addEventListener('click', () => { $('modal-chegar').hidden = true; mandarLocal(cgPid); });
+  $('produtor-chegar').addEventListener('click', () => { if (currentProdutorId) abrirChegar(currentProdutorId); });
+  $('ficha-mandar-local').addEventListener('click', () => { if (currentProdutorId) mandarLocal(currentProdutorId); });
+  function renderFichaAcesso(p) {
+    const f = p.fotoEntrada && p.fotoEntrada.mini ? p.fotoEntrada : null, b = $('ficha-acesso-foto');
+    b.hidden = !f;
+    if (f) { b.querySelector('img').src = f.mini; b.onclick = () => abrirVisualizador(p.id, [f], 0); }
+    $('ficha-acesso-sub').textContent = [temLocal(p) ? '' : 'sem localização', p.avisosAcesso || p.referencia || ''].filter(Boolean).join(' · ') || 'com localização';
+    $('ficha-acesso-txt').textContent = [p.referencia ? 'Referência: ' + p.referencia : '', p.avisosAcesso ? 'Acesso: ' + p.avisosAcesso : '', ordenhaTxt(p), temGps(p) ? 'Localização salva.' : temLocal(p) ? 'Link do mapa salvo.' : 'Sem localização.'].filter(Boolean).join('\n');
+    $('ficha-estou-aqui').hidden = !navigator.geolocation;
+    $('produtor-chegar').hidden = !linksChegar(p);
+  }
+  // dentro da OS: aviso de acesso, horário da ordenha e como chegar
+  function pintarAcessoOS() {
+    const p = produtorPorId(currentProdutorId), el = $('os-acesso');
+    el.innerHTML = '';
+    el.hidden = !p;
+    if (!p) return;
+    const t = acessoTxt(p);
+    if (t) { const b = document.createElement('b'); b.textContent = t; el.appendChild(b); }
+    const ac = document.createElement('div'); ac.className = 'os-acesso-ac';
+    [['Como chegar', () => abrirChegar(p.id)], ['Mandar localização', () => mandarLocal(p.id)]].forEach(([x, fn]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao'; b.textContent = x; b.addEventListener('click', fn); ac.appendChild(b); });
+    if (linksChegar(p)) el.appendChild(ac);
+    el.hidden = !el.children.length;
+  }
+  // ---------- salvar a localização pelo GPS ----------
+  var lcCtx = null;
+  function lerGps() { return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(g => res({ lat: g.coords.latitude, lng: g.coords.longitude, prec: Math.round(g.coords.accuracy || 0) }), rej, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 })); }
+  function abrirLocal(p, txt, depois) {
+    lcCtx = { pid: p.id, depois: depois || (() => {}) };
+    $('lc-txt').textContent = txt;
+    $('lc-st').textContent = ''; $('lc-st').className = 'campo-dica';
+    $('lc-sim').textContent = 'Salvar localização'; $('lc-sim').disabled = false;
+    $('modal-local').hidden = false;
+  }
+  function fecharLocal() { const c = lcCtx; lcCtx = null; $('modal-local').hidden = true; if (c) c.depois(); }
+  $('lc-nao').addEventListener('click', fecharLocal);
+  $('lc-sim').addEventListener('click', async () => {
+    const c = lcCtx, st = $('lc-st'), b = $('lc-sim');
+    if (!c) return;
+    b.disabled = true; st.className = 'campo-dica'; st.textContent = 'Procurando o sinal do GPS…';
+    let g = null;
+    try { g = await lerGps(); }
+    catch (e) { if (lcCtx === c) { st.className = 'campo-dica alerta'; st.textContent = e && e.code === 1 ? 'O GPS foi bloqueado. Libere a localização para o app e tente de novo.' : 'Não deu para pegar a localização. Vá para um lugar aberto e tente de novo.'; } }
+    if (lcCtx !== c) return;
+    b.disabled = false;
+    if (g && g.prec <= GPS_PRECISAO_M) {
+      updateProdutor(c.pid, { lat: g.lat, lng: g.lng, localizacao: g.lat.toFixed(6) + ', ' + g.lng.toFixed(6) });
+      registrarAtividade('editou', 'produtor', c.pid, nomeProdutorPid(c.pid), 'localização pelo GPS');
+      avisoRapido('Localização salva.');
+      fecharLocal();
+      return;
+    }
+    b.textContent = 'Tentar de novo';
+    if (g) { st.className = 'campo-dica alerta'; st.textContent = 'O GPS está com precisão de ' + g.prec + ' m, e precisa ser de até ' + GPS_PRECISAO_M + ' m. Espere um pouco num lugar aberto e tente de novo.'; }
+  });
+  // OS concluída hoje num produtor sem localização: pergunta antes de seguir
+  function perguntarLocal(pid, os, depois) {
+    const p = produtorPorId(pid);
+    if (!p || temLocal(p) || !navigator.geolocation || !podeLancar('produtores') || soLeitura() || ((os && os.data) || todayISO()) !== todayISO()) { depois(); return; }
+    abrirLocal(p, 'Salvar a localização daqui como a de ' + (p.nome || 'produtor') + '?', depois);
+  }
+  $('ficha-estou-aqui').addEventListener('click', async () => {
+    const p = produtorPorId(currentProdutorId);
+    if (!p) return;
+    if (temLocal(p) && !(await confirmar((p.nome || 'Este produtor') + ' já tem uma localização. Trocar pela daqui?', 'Trocar'))) return;
+    abrirLocal(p, 'Você precisa estar na propriedade de ' + (p.nome || 'produtor') + '.');
+  });
+  // ---------- foto da entrada, no cadastro ----------
+  const FOTO_CTX_ENTRADA = { box: 'pf-fotos', camera: 'pf-foto-camera', galeria: 'pf-foto-galeria', dica: 'pf-fotos-dica', nome: 'entrada', max: 1 };
+
+  // =====================================================================
+  // MAPA DOS PRODUTORES (Leaflet + OpenStreetMap). Os pinos só mostram a situação; nada é gravado.
+  // =====================================================================
+  var mpMapa = null, mpPinos = null, mpVer = 0;
+  const MP_SIT = { ruim: ['!', 'Revisão vencida ou chamado'], atencao: ['30', 'Vence em 30 dias'], ok: ['✓', 'Em dia'] };
+  function situacaoNoMapa(p, comChamado) {
+    const d = p.proximaRevisao ? diasAte(p.proximaRevisao) : null;
+    if (comChamado.has(p.id)) return { cls: 'ruim', rot: 'Chamado', txt: 'Chamado aberto' + (d != null && d < 0 ? ' e revisão vencida' : '') };
+    if (d != null && d < 0) return { cls: 'ruim', rot: 'Vencida', txt: proximaStatus(p.proximaRevisao).txt };
+    if (d != null && d <= LINHA_REV_DIAS) return { cls: 'atencao', rot: d === 0 ? 'Hoje' : d + (d === 1 ? ' dia' : ' dias'), txt: proximaStatus(p.proximaRevisao).txt };
+    return { cls: 'ok', rot: 'Em dia', txt: p.proximaRevisao ? proximaStatus(p.proximaRevisao).txt : 'Em dia' };
+  }
+  function produtoresDoMapa() {
+    const at = $('mp-ativ').value, tec = $('mp-tec').value, lin = $('mp-linha').value, vis = osVisiveis(), ult = {};
+    if (tec) vis.filter(o => osConcluida(o) || statusOS(o) === 'andamento').forEach(o => { const u = ult[o.produtorId]; if (!u || (o.data || '') > (u.data || '')) ult[o.produtorId] = o; });
+    const ch = new Set(vis.filter(o => statusOS(o) === 'aberta').map(o => o.produtorId));
+    return produtores.filter(p => situacaoDe(p) !== 'inativo' && naoArquivado(p) && (!at || atividadesDoProdutor(p).includes(at)) && (!lin || chaveLinha(p).chave === lin) && (!tec || (tecnicoDaLinha(p) || '') === tec || (!tecnicoDaLinha(p) && produtorDoTecnico(p, tec, ult))))
+      .map(p => ({ p, s: situacaoNoMapa(p, ch) }));
+  }
+  function abrirMapa() {
+    encherSelect($('mp-ativ'), [['', 'Todas as atividades']].concat(ATIVIDADES.map(a => [a.id, a.nome])), $('mp-ativ').value || '');
+    encherSelect($('mp-tec'), [['', 'Todos os técnicos']].concat(tecnicosManut().map(u => [u.id, nomeReal(u.id) || 'Técnico']).sort((a, b) => a[1].localeCompare(b[1]))), $('mp-tec').value || '');
+    encherSelect($('mp-linha'), [['', 'Todas as linhas']].concat(linhasComProdutor().map(l => [l.chave, l.rotulo])), $('mp-linha').value || '');
+    showView('mapa');
+    renderMapa(true);
+  }
+  function estiloLeaflet() {
+    if (document.getElementById('css-leaflet')) return Promise.resolve();
+    return new Promise(res => { const l = document.createElement('link'); l.id = 'css-leaflet'; l.rel = 'stylesheet'; l.href = './lib/leaflet.css'; l.onload = l.onerror = res; document.head.appendChild(l); });
+  }
+  async function renderMapa(enquadrar) {
+    if (document.body.dataset.view !== 'mapa') return;
+    const ver = ++mpVer, l = produtoresDoMapa(), com = l.filter(x => temGps(x.p)), sem = l.filter(x => !temGps(x.p));
+    $('mp-sub').textContent = plural(com.length, 'produtor no mapa', 'produtores no mapa');
+    $('mp-sem-n').textContent = String(sem.length);
+    $('mp-sem').hidden = !sem.length;
+    pintarListaMapa($('mp-sem-lista'), sem);
+    let L = null;
+    if (navigator.onLine !== false) { try { L = (await Promise.all([carregarLib('leaflet.js', 'L'), estiloLeaflet()]))[0]; } catch (e) {} }
+    if (ver !== mpVer || document.body.dataset.view !== 'mapa') return;
+    $('mp-aviso').hidden = !!L;
+    $('mp-aviso').textContent = 'Sem internet: o mapa não abre. Veja os produtores por linha.';
+    $('mp-mapa').hidden = !L;
+    $('mp-por-linha').innerHTML = '';
+    if (!L) { pintarListaMapa($('mp-por-linha'), com); return; }
+    if (!mpMapa) {
+      mpMapa = L.map('mp-mapa', { zoomControl: true, attributionControl: true }).setView([-26.9, -52.9], 9);
+      mpMapa.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }).addTo(mpMapa);
+      mpPinos = L.layerGroup().addTo(mpMapa);
+      const perto = () => $('mp-mapa').classList.toggle('mp-perto', mpMapa.getZoom() >= 12);
+      mpMapa.on('zoomend', perto); perto();
+    }
+    mpMapa.invalidateSize();
+    mpPinos.clearLayers();
+    com.forEach(({ p, s }) => {
+      const ic = L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28], html: '<div class="mp-pino ' + s.cls + '"><span>' + MP_SIT[s.cls][0] + '</span></div><div class="mp-rot">' + s.rot + '</div>' });
+      L.marker([Number(p.lat), Number(p.lng)], { icon: ic, title: (p.nome || '') + ': ' + s.txt, alt: (p.nome || '') + ': ' + s.txt, keyboard: true }).bindPopup(() => balaoDoMapa(p, s)).addTo(mpPinos);
+    });
+    if (enquadrar && com.length) mpMapa.fitBounds(L.latLngBounds(com.map(x => [Number(x.p.lat), Number(x.p.lng)])), { padding: [36, 36], maxZoom: 14 });
+  }
+  function balaoDoMapa(p, s) {
+    const d = document.createElement('div'); d.className = 'mp-pop';
+    const n = document.createElement('b'); n.textContent = p.nome || 'Produtor';
+    const t = document.createElement('div'); t.textContent = [localDoProdutor(p), s.txt].filter(Boolean).join(' · ');
+    const ac = document.createElement('div'); ac.className = 'mp-pop-ac';
+    const b = (txt, fn) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = txt; x.addEventListener('click', fn); ac.appendChild(x); };
+    b('Ficha', () => openProdutor(p.id, { voltar: 'mapa' }));
+    if (podeLancar('visitas')) b('Agendar', () => abrirAgendar({ produtorId: p.id, fixo: true, voltar: 'mapa' }));
+    b('Como chegar', () => abrirChegar(p.id));
+    d.append(n, t, ac);
+    return d;
+  }
+  // lista por linha: os sem localização e, sem internet, todos
+  function pintarListaMapa(box, l) {
+    box.innerHTML = '';
+    porLinha(l, x => x.p).forEach(g => {
+      const h = document.createElement('div'); h.className = 'prev-linha'; h.textContent = g.rotulo + ' (' + g.l.length + ')'; box.appendChild(h);
+      g.l.sort((a, b) => (a.p.nome || '').localeCompare(b.p.nome || '')).forEach(({ p, s }) => itemProdutor(box, p, p.nome, s.txt, s.cls === 'ruim' ? 'vencida' : s.cls === 'atencao' ? 'breve' : 'ok', 'dados', 'mapa'));
+    });
+  }
+  ['mp-ativ', 'mp-tec', 'mp-linha'].forEach(id => $(id).addEventListener('change', () => renderMapa(true)));
+  ['online', 'offline'].forEach(ev => window.addEventListener(ev, () => renderMapa(false)));
+  $('mais-mapa').addEventListener('click', abrirMapa);
+  $('back-mapa').addEventListener('click', () => document.querySelector('.tab[data-tab=mais]').click());
+
+  // =====================================================================
+  // ROTA DO DIA: a ordem pela distância (vizinho mais próximo) ou arrastando
+  // =====================================================================
+  var rotaPos = null;   // de onde a pessoa está saindo (só neste aparelho, só enquanto o app está aberto)
+  const pontoGps = p => temGps(p) ? { lat: Number(p.lat), lng: Number(p.lng) } : null;
+  const kmAprox = (a, b) => Math.round(distKm(a, b) * KM_FATOR * 10) / 10;
+  // o mais perto de onde estou, depois o mais perto dele… Quem tem horário marcado respeita manhã e tarde; sem localização vai no fim.
+  function vizinhoMaisProximo(lista, inicio, turnoDe) {
+    const out = [];
+    let pos = inicio;
+    const turnos = [...new Set(lista.map(turnoDe))].sort((a, b) => a - b);
+    turnos.forEach(t => {
+      const resto = lista.filter(p => turnoDe(p) === t && pontoGps(p));
+      while (resto.length) {
+        let k = 0;
+        if (pos) resto.forEach((p, i) => { if (distKm(pos, pontoGps(p)) < distKm(pos, pontoGps(resto[k]))) k = i; });
+        const p = resto.splice(k, 1)[0];
+        out.push(p); pos = pontoGps(p);
+      }
+      lista.filter(p => turnoDe(p) === t && !pontoGps(p)).forEach(p => out.push(p));
+    });
+    return out;
+  }
+  async function ordenarRota(btn) {
+    const lista = paradasOrdenadas(), hoje = osDeHojePorProdutor();
+    if (btn) { btn.disabled = true; btn.textContent = 'Procurando o GPS…'; }
+    try { rotaPos = await ondeEstou(); } catch (e) { if (btn && !rotaPos) avisoRapido('Sem GPS agora: ordenei a partir da primeira parada.'); }
+    if (btn) { btn.disabled = false; btn.textContent = 'Ordenar pela distância'; }
+    const turno = p => { const o = hoje[p.id], h = o && ordemTurno(o); return !o || h === 4000 ? 1 : h === 2000 || h < 720 ? 0 : 2; };
+    const feitas = lista.filter(p => rota.feitas.includes(p.id)), faltam = lista.filter(p => !rota.feitas.includes(p.id));
+    const ord = vizinhoMaisProximo(faltam, rotaPos, turno);
+    const fora = rota.paradas.filter(id => !lista.some(p => p.id === id));
+    rota.paradas = feitas.concat(ord).map(p => p.id).concat(fora);
+    rota.ordem = 'perto';
+    salvarRota();
+    aoMudarRota();
+  }
+  $('rota-perto').addEventListener('click', e => ordenarRota(e.currentTarget));
+  // as visitas de hoje do técnico que ainda não estão na rota
+  function visitasForaDaRota() {
+    const hoje = osDeHojePorProdutor();
+    return Object.keys(hoje).filter(pid => !naRota(pid) && produtores.some(p => p.id === pid) && (!hoje[pid].tecnicoId || hoje[pid].tecnicoId === viewerId));
+  }
+  $('rota-hoje').addEventListener('click', () => {
+    const l = visitasForaDaRota();
+    if (rota.data !== todayISO() && rota.paradas.every(x => rota.feitas.includes(x))) rota = { data: todayISO(), paradas: [], feitas: [], ordem: rota.ordem };
+    if (!rota.paradas.length) rota.data = todayISO();
+    rota.paradas = rota.paradas.concat(l);
+    salvarRota();
+    aoMudarRota();
+  });
+  const ROTA_POR_VEZ = 9;
+  // [{ txt, href }]: até 9 paradas por vez; a parte seguinte começa onde a anterior terminou
+  function linksDaRota(lista) {
+    const l = lista.filter(pontoDaRota), out = [];
+    for (let i = 0; i < l.length; i += ROTA_POR_VEZ) {
+      const parte = l.slice(i, i + ROTA_POR_VEZ).map(pontoDaRota), destino = parte[parte.length - 1], meio = parte.slice(0, -1);
+      out.push({ txt: l.length <= ROTA_POR_VEZ ? 'Abrir no Google Maps com todas as paradas' : 'Google Maps: paradas ' + (i + 1) + ' a ' + Math.min(i + ROTA_POR_VEZ, l.length),
+        href: 'https://www.google.com/maps/dir/?api=1&travelmode=driving' + (i ? '&origin=' + encodeURIComponent(pontoDaRota(l[i - 1])) : '') + '&destination=' + encodeURIComponent(destino) + (meio.length ? '&waypoints=' + encodeURIComponent(meio.join('|')) : '') });
+    }
+    return out;
+  }
+  // o "≡" de cada parada: arrasta com o dedo ou com o mouse; no teclado, as setas
+  function ligarArrastar(pega, item, box) {
+    const salvar = () => {
+      const ids = [...box.querySelectorAll('.rota-item')].map(x => x.dataset.pid);
+      rota.paradas = ids.concat(rota.paradas.filter(x => !ids.includes(x)));
+      rota.ordem = 'manual';
+      salvarRota(); aoMudarRota();
+    };
+    pega.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      item.classList.add('arrastando');
+      let mudou = false;
+      const mover = ev => {
+        const outros = [...box.querySelectorAll('.rota-item')].filter(x => x !== item);
+        const alvo = outros.find(x => { const r = x.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
+        if (alvo ? item.nextElementSibling !== alvo : box.lastElementChild !== item) { box.insertBefore(item, alvo || null); mudou = true; }
+        if (ev.clientY < 90) window.scrollBy(0, -10); else if (ev.clientY > innerHeight - 110) window.scrollBy(0, 10);
+      };
+      // no documento: trocar o item de lugar solta a captura do ponteiro
+      const fim = () => { document.removeEventListener('pointermove', mover); document.removeEventListener('pointerup', fim); document.removeEventListener('pointercancel', fim); item.classList.remove('arrastando'); if (mudou) salvar(); };
+      document.addEventListener('pointermove', mover); document.addEventListener('pointerup', fim); document.addEventListener('pointercancel', fim);
+    });
+    pega.addEventListener('keydown', e => {
+      const its = [...box.querySelectorAll('.rota-item')], i = its.indexOf(item), v = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : -1;
+      if (v < 0 || v >= its.length) return;
+      e.preventDefault();
+      box.insertBefore(item, e.key === 'ArrowUp' ? its[v] : its[v].nextSibling);
+      salvar();
+      const el = box.querySelector('.rota-item[data-pid="' + item.dataset.pid + '"] .rota-pega'); if (el) el.focus();
+    });
+  }
 
   // =====================================================================
   // TELA DO SETOR (modo TV): ./?tv

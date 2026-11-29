@@ -90,6 +90,14 @@ O espaço do banco só diminui de verdade depois de um `vacuum full public.docs;
 - **Esquecidas**: OS atrasada há mais de 30 dias. Só muda de lugar na tela. A Faxina da semana aparece na segunda-feira.
 - `npm test` mede o Início com 600 OS e 600 vendas, CPU 4x mais lenta: tem que ficar abaixo de 2 s (`tests/seis-meses.mjs` cria os dados).
 
+## Cidades, linhas, mapa e rota
+- **Cidades e linhas** (`config/regioes`, só o Administrador grava): a lista junta o que está na config com os cadastros. Guarda o técnico de
+  cada linha e os dias de região. "Juntar linhas repetidas" só muda a linha (ou a cidade) dos produtores, depois de confirmar.
+- **Aproveitar a linha**: na janela de agendar e em Manutenção → Montar o dia da linha. "Agrupar por linha" fica em `auriverde_agrupar_linha`.
+- **Localização, foto da entrada, avisos de acesso e horário da ordenha** ficam no produtor e não vão para nenhum PDF.
+- **Mapa**: Leaflet (`lib/leaflet.js`) com o OpenStreetMap. Sem internet mostra a lista por linha. Nada é gravado.
+- **Rota do dia**: ordem pela distância (linha reta × 1,3) ou arrastando; o Google Maps abre até 9 paradas por vez.
+
 ## Backup automático
 A tarefa **Backup semanal do banco** (aba **Actions**) roda todo domingo às 03:20 e guarda por 90 dias a tabela `docs`, sem as fotos.
 O repositório é público, então o arquivo sai cifrado. Cadastre em **Settings → Secrets and variables → Actions → New repository secret**:

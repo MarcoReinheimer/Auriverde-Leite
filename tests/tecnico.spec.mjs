@@ -145,6 +145,7 @@ test('concluir e enviar a OS ao produtor', async ({ app }) => {
   // o retorno é perguntado só depois de fechar o PDF, e o envio não é oferecido de novo
   await expect(app.locator('#modal-retorno')).toBeHidden();
   await app.locator('#op-fechar').click();
+  await app.locator('#lc-nao').click();
   await expect(app.locator('#modal-retorno')).toBeVisible();
   await app.locator('#rt-chips .os-chip').first().click();
   await expect(app.locator('#dialogo')).toBeHidden();
