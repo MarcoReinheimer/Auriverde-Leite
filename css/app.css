@@ -1190,7 +1190,7 @@
   body:not([data-view="home"]):not([data-view="entrada"]) .hero-banner { display: none; }
   body[data-view="entrada"] .wrap > header,
   body[data-view="entrada"] .tabbar,
-  body[data-view="entrada"] #offline-note,
+  body[data-view="entrada"] #offline-note:not(.sem-espaco),
   body[data-view="entrada"] .hero-config { display: none !important; }
   body[data-view="entrada"] .hero-data { display: none; }
   .hero-papel {
@@ -3889,3 +3889,10 @@
     body.foco-manut #view-home > #setores-home-titulo { grid-row: 10; }
     body.foco-manut #view-home > #setores-home { grid-row: 11; }
   }
+  /* não coube na memória do aparelho: aviso vermelho, com o texto inteiro */
+  .offline-note.sem-espaco { background: var(--tax); color: #FFFFFF; }
+  .offline-note.sem-espaco .fila-curto { white-space: normal; }
+  .mais-sobre .row { gap: 12px; font-size: 14px; }
+  .mais-sobre .row .k { flex: none; }
+  .mais-sobre .row .v { text-align: right; }
+  .mais-sobre .v.alerta { color: var(--soon); }

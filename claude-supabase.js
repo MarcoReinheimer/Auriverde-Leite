@@ -488,6 +488,40 @@
     async acquire() { return { release() {} }; },
   });
 
+  // ================= fotos (Supabase Storage, bucket privado "fotos") =================
+  // enviar → true (subiu) ou false (o Storage recusou: sem o bucket, sem permissão, arquivo grande…);
+  // baixar → Blob ou null (não existe). Sem internet, os dois dão erro "unavailable" e o app tenta de novo depois.
+  const BUCKET = 'fotos';
+  function recusadoNoStorage(e) {
+    const n = Number(e && e.statusCode) || Number(e && e.status) || 0;
+    if (/"?exp"? claim|jwt|invalid token/i.test(String(e && e.message))) return false;   // login vencido: renova e tenta de novo
+    return n >= 400 && n < 500 && n !== 401 && n !== 408 && n !== 429;
+  }
+  async function noStorage(promessa) {
+    let r;
+    try { r = await promessa; } catch (e) { throw traduzirErro({ message: 'unavailable' }); }
+    if (!r.error) return { ok: true, data: r.data };
+    let erro = r.error;
+    // o download devolve o motivo dentro da resposta
+    if (erro.originalError && erro.originalError.json) { try { const j = await erro.originalError.json(); erro = { message: j.message || erro.message, statusCode: j.statusCode, status: erro.originalError.status }; } catch (e) {} }
+    if (recusadoNoStorage(erro)) return { ok: false, erro };
+    throw traduzirErro({ message: 'unavailable' });
+  }
+  window.auriverdeFotos = Object.freeze({
+    async enviar(caminho, blob) { return (await noStorage(sb.storage.from(BUCKET).upload(caminho, blob, { contentType: blob.type || 'image/jpeg', upsert: true, cacheControl: '31536000' }))).ok; },
+    async baixar(caminho) { const r = await noStorage(sb.storage.from(BUCKET).download(caminho)); return r.ok ? r.data : null; },
+    async apagar(caminho) { return (await noStorage(sb.storage.from(BUCKET).remove([caminho]))).ok; },
+    // os caminhos de todas as fotos do banco (sem baixar as fotos), para "Mover fotos para o Storage"
+    async caminhos() {
+      const todos = [];
+      for (let de = 0; ; de += 1000) {
+        const l = await exec(sb.from('docs').select('path').like('path', 'produtores/%/fotos/%').order('path').range(de, de + 999));
+        (l || []).forEach((x) => todos.push(x.path));
+        if (!l || l.length < 1000) return todos;
+      }
+    },
+  });
+
   // ================= usuário =================
   const perfisCache = new Map();
   let donoCache = null;

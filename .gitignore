@@ -2,3 +2,8 @@
 node_modules/
 # tabelas de preço dos fornecedores: ficam no Supabase, nunca no site público
 tabelas/
+# resultado dos testes (npm test)
+test-results/
+playwright-report/
+# backups do banco: nunca no repositório
+backup*.json*

@@ -1,0 +1,72 @@
+# Backup semanal do banco (tabela docs, sem as fotos), guardado por 90 dias como artefato.
+# O repositório é público e qualquer pessoa pode baixar um artefato daqui. Por isso o arquivo
+# sai CIFRADO com a senha do secret BACKUP_SENHA: sem ela ninguém abre.
+# Secrets (Settings → Secrets and variables → Actions): SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY e BACKUP_SENHA.
+name: Backup semanal do banco
+
+on:
+  schedule:
+    - cron: '20 6 * * 0'    # domingo às 03:20, horário de Brasília (o GitHub usa UTC)
+  workflow_dispatch:        # botão "Run workflow" na aba Actions, para rodar na hora
+
+permissions:
+  contents: read
+  actions: write            # só para o último passo (manter esta tarefa ligada)
+
+concurrency: backup
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Conferir os secrets
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          CHAVE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SENHA: ${{ secrets.BACKUP_SENHA }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$CHAVE" ] || [ -z "$SENHA" ]; then echo "::error::Cadastre os secrets SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY e BACKUP_SENHA."; exit 1; fi
+          if [ ${#SENHA} -lt 16 ]; then echo "::error::A BACKUP_SENHA precisa ter 16 letras ou mais."; exit 1; fi
+
+      - name: Exportar a tabela docs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/backup.mjs "$RUNNER_TEMP/backup.json"
+
+      - name: Compactar, cifrar e conferir
+        env:
+          BACKUP_SENHA: ${{ secrets.BACKUP_SENHA }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gzip -9 backup.json
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:BACKUP_SENHA -in backup.json.gz -out backup.json.gz.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:BACKUP_SENHA -in backup.json.gz.enc | cmp - backup.json.gz
+          echo "DIA=$(TZ=America/Sao_Paulo date +%F)" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backup-posto66-${{ env.DIA }}
+          path: ${{ runner.temp }}/backup.json.gz.enc
+          retention-days: 90
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+      - name: Apagar o arquivo aberto
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/backup.json*
+
+      - name: Manter esta tarefa ligada
+        # repositório público: o GitHub desliga tarefas agendadas depois de 60 dias sem mudanças
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api -X PUT "repos/$REPO/actions/workflows/backup.yml/enable"

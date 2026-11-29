@@ -24,12 +24,20 @@ App instalável (PWA) hospedado no GitHub Pages, com banco compartilhado no Supa
 | `sw.js`, `manifest.webmanifest`, `icon-*.png` | instalação e uso sem internet |
 | `img/` | logo do topo e ícone da aba do navegador |
 | `fontes/` | fonte IBM Plex Sans da tela (`.woff2`) e do PDF (`.ttf`, baixada só ao gerar PDF) |
+| `.github/workflows/backup.yml`, `scripts/` | backup semanal do banco e como restaurar (ver "Backup automático") |
+| `supabase/fotos-storage.sql` | bucket das fotos e regras de acesso (ver "Fotos no Storage") |
+| `tests/`, `playwright.config.mjs` | testes automáticos (ver "Testes") |
 | `.github/workflows/manter-supabase.yml` | tarefa diária que não deixa o Supabase pausar (ver abaixo) |
 | `emails-supabase.md` | e-mails do login em português (confirmação de cadastro e troca de senha), para colar no Supabase |
 | `supabase/tela-do-setor.sql` | regras do usuário da Tela do setor (ver "Tela do setor") |
 | `supabase/functions/enviar-avisos/` | função do Supabase que manda os avisos no celular (ver "Avisos no celular") |
 
 Ao trocar um arquivo de `img/` ou `fontes/`, aumente a `VERSAO` no `sw.js`: esses arquivos ficam guardados no celular e só são baixados de novo quando a versão muda.
+
+## Testes
+`npm install` (só na primeira vez) e depois `npm test`. Os testes abrem o app de verdade no Chrome, em modo demonstração e sem Supabase,
+no celular (390×844) e no tablet (820×1180). Usam o Chrome instalado ou o Chromium do Playwright (`npx playwright install chromium`).
+Rode `npm run build` antes: os testes usam o `app.min.js`. Os preços de `tests/tabelas-de-teste.json` são inventados (o repositório é público).
 
 ## Mudou o código? Gere as versões compactadas
 O app usa `css/app.min.css` e `js/app.min.js`. Depois de mexer em `css/app.css` ou `js/app.js`:
@@ -49,6 +57,32 @@ A pasta `node_modules/` que o `npm install` cria fica só no computador (não va
 5. Suba todos os arquivos no GitHub e ative o GitHub Pages.
 6. Abra o app, **crie a conta com o e-mail do dono** — ela entra direto como Administrador.
 7. Supabase → **Authentication → Emails**: cole os e-mails em português do arquivo `emails-supabase.md`.
+
+## Sem internet
+O espelho dos dados e a fila de envio ficam no IndexedDB do aparelho (`auriverde-guarda`). Na primeira abertura o app copia o que estava no
+localStorage e só apaga depois de conferir. Em **Mais → Sobre** aparece o espaço usado e o que espera envio.
+
+## Fotos no Storage
+Rode `supabase/fotos-storage.sql` uma vez no SQL Editor. Enquanto não rodar, as fotos continuam indo para o banco, como antes.
+Depois, em **Administração → Fotos**, "Mover fotos para o Storage" passa as antigas (confere cada uma antes de tirar do banco) e "Desfazer" volta.
+O espaço do banco só diminui de verdade depois de um `vacuum full public.docs;` no SQL Editor, com ninguém usando o app.
+
+## Backup automático
+A tarefa **Backup semanal do banco** (aba **Actions**) roda todo domingo às 03:20 e guarda por 90 dias a tabela `docs`, sem as fotos.
+O repositório é público, então o arquivo sai cifrado. Cadastre em **Settings → Secrets and variables → Actions → New repository secret**:
+- `SUPABASE_URL`: o endereço do projeto (o mesmo do `config.js`);
+- `SUPABASE_SERVICE_ROLE_KEY`: a chave secreta, em Supabase → Project Settings → API Keys. **Só aqui, nunca no código**;
+- `BACKUP_SENHA`: uma senha sua, com 16 letras ou mais. **Guarde fora do GitHub: sem ela o backup não abre.**
+
+Para testar: Actions → Backup semanal do banco → **Run workflow**.
+Para restaurar, no Git Bash, dentro da pasta do app:
+1. Baixe o artefato em Actions → a execução → **Artifacts** e descompacte o `.zip`.
+2. `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in backup.json.gz.enc -out backup.json.gz` (ele pede a BACKUP_SENHA) e `gzip -d backup.json.gz`.
+3. `read -rp "URL: " SUPABASE_URL; read -rsp "Chave: " SUPABASE_SERVICE_ROLE_KEY; export SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY`
+4. `node scripts/restaurar-backup.mjs backup.json` só mostra o que mudaria. Com `--gravar`, devolve o que sumiu. Com `--gravar --tudo`, também troca o que está diferente.
+5. Apague o `backup.json` do computador.
+
+O restaurar nunca apaga nada e não mexe nas fotos (elas não entram no backup).
 
 ## Supabase sem pausar
 No plano grátis, o Supabase pausa o projeto quando o banco fica uma semana sem uso, e o app passa a dar "Load failed".

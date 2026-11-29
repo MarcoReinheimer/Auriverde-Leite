@@ -1,0 +1,186 @@
+{
+ "kit": {
+  "fonte": "Tabela de teste",
+  "fornecedor": "Kit aspersão",
+  "data": "teste",
+  "itens": [
+   {
+    "descricao": "BICO DE ASPERSÃO",
+    "preco": 10,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 25
+   },
+   {
+    "descricao": "ANTI GOTEJO",
+    "preco": 11,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 25
+   },
+   {
+    "descricao": "ABRAÇADEIRA 50MM",
+    "preco": 12,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 26
+   },
+   {
+    "descricao": "CANO 50MM",
+    "preco": 13,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 52
+   },
+   {
+    "descricao": "CURVA 50MM",
+    "preco": 14,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 10
+   },
+   {
+    "descricao": "TÊ 50MM",
+    "preco": 15,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 5
+   },
+   {
+    "descricao": "REGISTRO",
+    "preco": 16,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 6
+   },
+   {
+    "descricao": "BOMBA DE ASPERSÃO ALTA VAZÃO 3CV",
+    "preco": 1000,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 1
+   },
+   {
+    "descricao": "BOMBA DE ASPERSÃO 1,5CV",
+    "preco": 900,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 0
+   },
+   {
+    "descricao": "FILTRO DE BRONZE",
+    "preco": 17,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 1
+   },
+   {
+    "descricao": "MANÔMETRO",
+    "preco": 18,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 1
+   },
+   {
+    "descricao": "CONSOLE DE FIXAÇÃO",
+    "preco": 19,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 15
+   },
+   {
+    "descricao": "ABRAÇADEIRA INJETADA 50MM",
+    "preco": 20,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 15
+   },
+   {
+    "descricao": "CANO GALVANIZADO 1/2\" (BARRA DE 6 M)",
+    "preco": 21,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 6
+   },
+   {
+    "descricao": "ADAPTADOR 50MM",
+    "preco": 22,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 6
+   },
+   {
+    "descricao": "VÁLVULA DE RETENÇÃO",
+    "preco": 23,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 1
+   },
+   {
+    "descricao": "VENTILADOR MX COM INVERSOR 1,5CV",
+    "preco": 2000,
+    "unidade": "un",
+    "grupo": "ASPERSÃO",
+    "qtdPadrao": 4
+   }
+  ]
+ },
+ "mx": {
+  "fonte": "Tabela de teste",
+  "fornecedor": "MX do Brasil",
+  "data": "teste",
+  "itens": [
+   {
+    "descricao": "NEW VENTILADOR TESTE 1,5CV",
+    "preco": 1500,
+    "unidade": "un",
+    "codigo": "T1"
+   },
+   {
+    "descricao": "CONTENÇÃO TESTE",
+    "preco": 300,
+    "unidade": "un",
+    "codigo": "T2"
+   }
+  ]
+ },
+ "lero": {
+  "fonte": "Tabela de teste",
+  "fornecedor": "Lero Solar",
+  "data": "teste",
+  "itens": [
+   {
+    "descricao": "AQUECEDOR TESTE",
+    "preco": 700,
+    "unidade": "un",
+    "codigo": "L1"
+   }
+  ]
+ },
+ "ordemax": {
+  "fonte": "Tabela de teste",
+  "fornecedor": "Ordemax",
+  "data": "teste",
+  "itens": [
+   {
+    "descricao": "BEBEDOURO TESTE",
+    "preco": 250,
+    "unidade": "un",
+    "codigo": "O1"
+   }
+  ]
+ },
+ "feilfer": {
+  "fonte": "Tabela de teste",
+  "fornecedor": "Feilfer",
+  "data": "teste",
+  "itens": [
+   {
+    "descricao": "CANZIL TESTE",
+    "preco": 400,
+    "unidade": "un",
+    "codigo": "F1"
+   }
+  ]
+ }
+}

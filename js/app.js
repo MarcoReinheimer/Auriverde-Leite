@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.28.16';
+  const APP_VERSAO = '2026.11.28.17';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -330,7 +330,7 @@
   let dbBruto = null;          // o banco sem o desvio da demonstração (só para criar/apagar os dados demo_*)
   const FILA_KEY = DEMO_ATIVO ? 'auriverde_demo_fila_envio' : 'auriverde_fila_envio';
   const ESPELHO_PREFIXO = DEMO_ATIVO ? 'auriverde_demo_espelho_' : 'auriverde_espelho_';
-  let fila = [];               // [{id, tipo: 'set'|'update'|'delete', caminho, dados, em}]
+  let fila = [];               // [{id, tipo: 'set'|'update'|'delete'|'foto', caminho, dados, em}]
   let enviandoFila = false;
   let opEmEnvio = null;        // id da operação que está indo para o banco agora
   let filaTravada = false;     // true depois de uma falha de conexão, até a fila esvaziar
@@ -356,9 +356,207 @@
   const colecaoDe = caminho => caminho.split('/').slice(0, -1).join('/');
   const idDe = caminho => caminho.split('/').pop();
 
-  function carregarFila() { const f = lerLS(FILA_KEY, []); fila = Array.isArray(f) ? f.filter(o => o && o.caminho && o.tipo) : []; }
+  // ---------- guarda do aparelho (IndexedDB) ----------
+  // O espelho dos dados e a fila de envio ficam no IndexedDB, que guarda bem mais que os 5 MB do localStorage.
+  //   loja "espelho": a chave de sempre (auriverde_espelho_<coleção>) → a lista
+  //   loja "fila":    <FILA_KEY>|<id> → { chave, op }, um registro por item (op.n = ordem, op.rev = versão)
+  // Sem IndexedDB (ou se ele falhar), tudo continua no localStorage, como antes.
+  const GUARDA_DB = 'auriverde-guarda';
+  const FILA_KEYS = ['auriverde_fila_envio', 'auriverde_demo_fila_envio'], RE_ESPELHO = /^auriverde_(demo_)?espelho_/;
+  let guardaDb = null, guardaOk = false;
+  const espelhoMem = new Map();     // o espelho deste modo, já lido do aparelho
+  const espelhoSujo = new Map();    // o que ainda vai ser escrito
+  let timerEspelho = null;
+  function abrirGuardaDb() {
+    return new Promise((res, rej) => {
+      let req;
+      try { req = indexedDB.open(GUARDA_DB, 1); } catch (e) { rej(e); return; }
+      req.onupgradeneeded = () => { ['espelho', 'fila'].forEach(l => { if (!req.result.objectStoreNames.contains(l)) req.result.createObjectStore(l); }); };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => { if (guardaDb === db) guardaDb = null; };   // o iPhone às vezes fecha a conexão com o app no fundo
+        db.onversionchange = () => { db.close(); if (guardaDb === db) guardaDb = null; };
+        res(db);
+      };
+      req.onerror = () => rej(req.error);
+      req.onblocked = () => rej(new Error('bloqueado'));
+    });
+  }
+  // fn(tx) faz os pedidos e pode devolver um deles; só termina quando a transação está gravada de verdade
+  async function guardaTx(lojas, modo, fn) {
+    for (let vez = 0; ; vez++) {
+      try {
+        if (!guardaDb) guardaDb = await abrirGuardaDb();
+        return await new Promise((res, rej) => {
+          const tx = guardaDb.transaction(lojas, modo);
+          let r;
+          tx.oncomplete = () => res(r && 'result' in r ? r.result : undefined);
+          tx.onabort = () => rej(tx.error || new Error('abortada'));
+          r = fn(tx);
+        });
+      } catch (e) {
+        if (vez || (e && e.name === 'QuotaExceededError')) throw e;
+        try { if (guardaDb) guardaDb.close(); } catch (x) {}
+        guardaDb = null;   // tenta mais uma vez, com uma conexão nova
+      }
+    }
+  }
+  function chavesLS() { const ks = []; try { for (let i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i)); } catch (e) {} return ks.filter(Boolean); }
+  // Cópia do localStorage para o IndexedDB: só apaga de lá depois de gravar e conferir. Pode rodar de novo sem duplicar
+  // (cada item da fila tem o próprio id). Na Tela do setor a fila não é tocada.
+  async function copiarParaGuarda() {
+    for (const k of chavesLS().filter(x => RE_ESPELHO.test(x))) {
+      const v = lerLS(k, undefined);
+      if (v === undefined) continue;
+      try {
+        await guardaTx('espelho', 'readwrite', tx => { tx.objectStore('espelho').put(v, k); });
+        if ((await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').count(k))) === 1) apagarLS(k);
+      } catch (e) {}   // não coube: continua no localStorage
+    }
+    if (MODO_TV) return;
+    for (const k of FILA_KEYS) {
+      const l = lerLS(k, null);
+      if (!Array.isArray(l)) continue;
+      const ops = l.filter(o => o && o.caminho && o.tipo);
+      ops.forEach(o => { if (!o.id) o.id = novoId(); });
+      try {
+        const ja = await lerFilaGuarda(k);
+        const porId = new Map(ja.map(o => [o.id, o]));
+        let n = ja.reduce((m, o) => Math.max(m, o.n || 0), 0);
+        await guardaTx('fila', 'readwrite', tx => {
+          ops.forEach(o => {
+            const e = porId.get(o.id);
+            if (e && (e.rev || 0) >= (o.rev || 0)) return;
+            tx.objectStore('fila').put({ chave: k, op: { ...o, n: (e && e.n) || o.n || ++n } }, k + '|' + o.id);
+          });
+        });
+        const depois = new Set((await lerFilaGuarda(k)).map(o => o.id));
+        if (ops.every(o => depois.has(o.id))) apagarLS(k);
+      } catch (e) {}   // não coube: a fila continua no localStorage e é lida de lá
+    }
+  }
+  async function lerFilaGuarda(k) {
+    const l = await guardaTx('fila', 'readonly', tx => tx.objectStore('fila').getAll(IDBKeyRange.bound(k + '|', k + '|\uffff')));
+    return (l || []).map(x => x.op).filter(o => o && o.caminho && o.tipo).sort((a, b) => (a.n || 0) - (b.n || 0));
+  }
+  async function prepararGuarda() {
+    if (!window.indexedDB) return;
+    try {
+      // no iPhone o IndexedDB pode travar ao abrir: não segura o app (o que for lançado vai para o localStorage e é juntado depois)
+      guardaDb = await comPrazo(abrirGuardaDb(), 6000);
+      await copiarParaGuarda();
+      const [chaves, valores] = await Promise.all([
+        guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').getAllKeys()),
+        guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').getAll())]);
+      chaves.forEach((k, i) => { if (String(k).startsWith(ESPELHO_PREFIXO) && !espelhoMem.has(k)) espelhoMem.set(k, valores[i]); });
+      guardaOk = true;
+    } catch (e) { guardaOk = false; }
+  }
+  function lerEspelho(k, padrao) { return espelhoMem.has(k) ? espelhoMem.get(k) : lerLS(k, padrao); }
+  function gravarEspelho(k, v) {
+    espelhoMem.set(k, v);
+    if (!guardaOk) { gravarLS(k, v); return; }
+    espelhoSujo.set(k, v);
+    clearTimeout(timerEspelho);
+    timerEspelho = setTimeout(escreverEspelho, 150);
+  }
+  function escreverEspelho() {
+    clearTimeout(timerEspelho);
+    if (!espelhoSujo.size) return;
+    const l = [...espelhoSujo];
+    espelhoSujo.clear();
+    guardaTx('espelho', 'readwrite', tx => { l.forEach(([k, v]) => tx.objectStore('espelho').put(v, k)); }).catch(() => {});   // é só cópia: o banco tem
+  }
+  async function apagarDaGuarda(reEspelho, chaveFila) {
+    [...espelhoMem.keys()].forEach(k => { if (reEspelho.test(k)) espelhoMem.delete(k); });
+    [...espelhoSujo.keys()].forEach(k => { if (reEspelho.test(k)) espelhoSujo.delete(k); });
+    if (!guardaOk) return;
+    try {
+      const ks = await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').getAllKeys());
+      await guardaTx(['espelho', 'fila'], 'readwrite', tx => {
+        ks.filter(k => reEspelho.test(k)).forEach(k => tx.objectStore('espelho').delete(k));
+        if (chaveFila) tx.objectStore('fila').delete(IDBKeyRange.bound(chaveFila + '|', chaveFila + '|\uffff'));
+      });
+    } catch (e) {}
+  }
+
+  async function carregarFila() {
+    const ls = lerLS(FILA_KEY, []);
+    let l = Array.isArray(ls) ? ls.filter(o => o && o.caminho && o.tipo) : [];
+    l.forEach(o => { if (!o.id) o.id = novoId(); });
+    if (guardaOk) {
+      try {
+        const g = await lerFilaGuarda(FILA_KEY);
+        g.forEach(o => filaSalva.set(o.id, o.rev || 0));
+        const doLS = new Map(l.map(o => [o.id, o]));
+        const juntos = g.map(o => { const x = doLS.get(o.id); doLS.delete(o.id); return x && (x.rev || 0) > (o.rev || 0) ? x : o; });
+        l = juntos.concat(l.filter(o => doLS.has(o.id)));
+      } catch (e) { guardaOk = false; }
+    }
+    const ids = new Set(l.map(o => o.id));
+    fila = l.concat(fila.filter(o => !ids.has(o.id)));   // o que foi lançado enquanto o app abria vem depois
+    filaN = fila.reduce((m, o) => Math.max(m, o.n || 0), 0);
+    fila.forEach(o => { if (!o.n) o.n = ++filaN; });
+    filaLida = true;
+    if (fila.some(o => filaSalva.get(o.id) !== (o.rev || 0)) && !MODO_TV) descarregarFila();
+  }
   let filaSoNaMemoria = false;  // o aparelho não teve espaço para guardar a fila (fotos grandes)
-  function salvarFila() { filaSoNaMemoria = !gravarLS(FILA_KEY, fila) && fila.length > 0; renderAvisoFila(); }
+  let filaN = 0, filaLida = false, filaGravando = null;
+  const filaSalva = new Map();  // id → versão que já está gravada no IndexedDB
+  function salvarFila() {
+    if (filaLida) descarregarFila();
+    renderAvisoFila();
+  }
+  function filaNoLS(ops) {
+    if (!ops.length) { apagarLS(FILA_KEY); return true; }
+    return gravarLS(FILA_KEY, ops);
+  }
+  // grava no aparelho só o que mudou na fila; uma gravação por vez. Devolve true quando está tudo guardado.
+  function descarregarFila() {
+    if (!guardaOk) { filaSoNaMemoria = !filaNoLS(fila); return Promise.resolve(!filaSoNaMemoria); }
+    if (filaGravando) return filaGravando;
+    const chave = id => FILA_KEY + '|' + id;
+    filaGravando = (async () => {
+      try {
+        for (;;) {
+          const novos = fila.filter(o => filaSalva.get(o.id) !== (o.rev || 0)), ids = new Set(fila.map(o => o.id));
+          const sai = [...filaSalva.keys()].filter(id => !ids.has(id));
+          if (!novos.length && !sai.length) break;
+          const revs = novos.map(o => [o.id, o.rev || 0]);
+          try {
+            // tudo na mesma transação: o item antigo só sai quando o que ficou no lugar dele já entrou
+            await guardaTx('fila', 'readwrite', tx => {
+              const loja = tx.objectStore('fila');
+              sai.forEach(id => loja.delete(chave(id)));
+              novos.forEach((o, i) => { revs[i][1] = o.rev || 0; loja.put({ chave: FILA_KEY, op: o }, chave(o.id)); });
+            });
+          } catch (e) {
+            // não coube: pelo menos o que já foi enviado sai da guarda (para não ser enviado de novo)
+            if (sai.length) { await guardaTx('fila', 'readwrite', tx => { sai.forEach(id => tx.objectStore('fila').delete(chave(id))); }); sai.forEach(id => filaSalva.delete(id)); }
+            throw e;
+          }
+          sai.forEach(id => filaSalva.delete(id));
+          revs.forEach(([id, r]) => filaSalva.set(id, r));
+        }
+        apagarLS(FILA_KEY);
+        filaSoNaMemoria = false;
+      } catch (e) {
+        // sem espaço (ou o IndexedDB falhou): o que não foi gravado tenta o localStorage
+        filaSoNaMemoria = !filaNoLS(fila.filter(o => filaSalva.get(o.id) !== (o.rev || 0)));
+      }
+      return !filaSoNaMemoria;
+    })().finally(() => { filaGravando = null; renderAvisoFila(); });
+    return filaGravando;
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) escreverEspelho(); });
+  window.addEventListener('pagehide', escreverEspelho);
+  // há coisa que só existe na memória: o navegador pergunta antes de fechar
+  window.addEventListener('beforeunload', e => { if (filaSoNaMemoria && itensNaFila()) { e.preventDefault(); e.returnValue = ''; } });
+  // registros internos (atividades, último acesso) não entram na conta que a pessoa vê
+  function itensNaFila() { return fila.filter(o => !/^(atividades|acessos)\//.test(o.caminho)).length; }
+  function pedirArmazenamentoPermanente() {
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {}); } catch (e) {}
+  }
   function resolverOp(id, resultado) {
     (esperasFila[id] || []).forEach(f => { try { f(resultado); } catch (e) {} });
     delete esperasFila[id];
@@ -370,6 +568,7 @@
     // várias mudanças seguidas no mesmo registro viram uma só (o resultado final é o mesmo)
     if (ult && ult.id !== opEmEnvio && tipo === 'update' && ult.tipo !== 'delete') {
       mesclar(ult.dados, dados || {});
+      ult.rev = (ult.rev || 0) + 1;
       salvarFila();
       return ult.id;
     }
@@ -381,7 +580,7 @@
         return !sai;
       });
     }
-    const op = { id: novoId(), tipo, caminho, dados: tipo === 'delete' ? null : clonar(dados || {}), em: Date.now() };
+    const op = { id: novoId(), tipo, caminho, dados: tipo === 'delete' ? null : clonar(dados || {}), em: Date.now(), n: ++filaN, rev: 0 };
     fila.push(op);
     if (herdadas.length) esperasFila[op.id] = herdadas;
     salvarFila();
@@ -403,6 +602,8 @@
 
   function executarOp(op) {
     const ref = dbRef.doc(op.caminho);
+    if (op.tipo === 'foto') return enviarFotoDaFila(op, ref);
+    if (op.tipo === 'delete' && RE_FOTO.test(op.caminho) && usaStorage()) return apagarFotoDoStorage(op, ref);
     if (op.tipo === 'set') return ref.set(op.dados);
     if (op.tipo === 'update') return ref.update(op.dados);
     return ref.delete();
@@ -431,7 +632,7 @@
       return;
     }
     // update/exclusão de algo que outra pessoa já apagou: não há o que salvar
-    if (op.tipo === 'set') avisar('Um registro não pôde ser salvo no banco e foi descartado. Confira e lance de novo se precisar.');
+    if (op.tipo === 'set' || op.tipo === 'foto') avisar('Um registro não pôde ser salvo no banco e foi descartado. Confira e lance de novo se precisar.');
   }
 
   async function enviarFila() {
@@ -451,7 +652,7 @@
       opEmEnvio = op.id;
       let resultado = { enviado: true };
       try {
-        await comPrazo(executarOp(op), 15000);
+        await comPrazo(executarOp(op), op.tipo === 'foto' ? 90000 : 15000);
       } catch (e) {
         const code = (e && e.code) || 'unavailable';
         if (ERROS_DEFINITIVOS.includes(code)) { resultado = { enviado: false, recusado: code }; avisarRecusa(op, code); }
@@ -474,19 +675,24 @@
   function agendarReenvio() {
     clearTimeout(timerFila);
     if (fila.length && dbRef) timerFila = setTimeout(enviarFila, 20000);
+    if (filaSoNaMemoria) descarregarFila();   // pode ter aberto espaço
   }
   window.addEventListener('online', () => enviarFila());
   $('fila-enviar').addEventListener('click', () => enviarFila());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) enviarFila(); });
 
+  function avisoSemEspaco(n) { return (n === 1 ? '1 item ainda não foi enviado' : n + ' itens ainda não foram enviados') + ' — conecte na internet antes de fechar o app.'; }
   function renderAvisoFila() {
     const box = $('offline-note');
     if (!box) return;
-    // registros internos (atividades, último acesso) não entram na conta que a pessoa vê
-    const n = fila.filter(o => !/^(atividades|acessos)\//.test(o.caminho)).length;
-    const mostrar = dbDecidido && (!dbRef || (n > 0 && filaTravada));
+    const n = itensNaFila();
+    const semEspaco = filaSoNaMemoria && n > 0;
+    const mostrar = dbDecidido && (!dbRef || (n > 0 && filaTravada) || semEspaco);
+    box.classList.toggle('sem-espaco', semEspaco);
     box.hidden = !mostrar;
     if (!mostrar) return;
+    $('fila-enviar').hidden = !n || !dbRef || enviandoFila;
+    if (semEspaco) { $('fila-texto').textContent = avisoSemEspaco(n) + ' Não coube tudo na memória deste aparelho.'; return; }
     const qtd = n + (n === 1 ? ' registro aguardando envio' : ' registros aguardando envio');
     let txt;
     if (!dbRef) {
@@ -495,9 +701,7 @@
     } else {
       txt = '⏳ ' + qtd + (enviandoFila ? ' — enviando…' : '. Vão sozinhos quando a conexão voltar.');
     }
-    if (n && filaSoNaMemoria) txt += ' Não feche o app até enviar: não coube tudo na memória do aparelho.';
     $('fila-texto').textContent = txt;
-    $('fila-enviar').hidden = !n || !dbRef || enviandoFila;
   }
 
   // ---- leitura: o que veio do banco + o que ainda está na fila por cima ----
@@ -516,14 +720,14 @@
       const id = idDe(op.caminho);
       const i = lista.findIndex(d => d.id === id);
       if (op.tipo === 'delete') { if (i >= 0) lista.splice(i, 1); }
-      else if (op.tipo === 'set') { const d = { ...clonar(op.dados), id }; if (i >= 0) lista[i] = d; else lista.push(d); }
+      else if (op.tipo === 'set' || op.tipo === 'foto') { const d = { ...clonar(op.dados), id }; if (i >= 0) lista[i] = d; else lista.push(d); }
       else if (i >= 0) lista[i] = mesclar(clonar(lista[i]), op.dados);
     });
     return lista;
   }
-  function espelhar(colecao) { gravarLS(ESPELHO_PREFIXO + colecao, brutos[colecao] || []); }
+  function espelhar(colecao) { gravarEspelho(ESPELHO_PREFIXO + colecao, brutos[colecao] || []); }
   function brutosDe(colecao) {
-    if (!brutos[colecao]) { const e = lerLS(ESPELHO_PREFIXO + colecao, []); brutos[colecao] = Array.isArray(e) ? e : []; }
+    if (!brutos[colecao]) { const e = lerEspelho(ESPELHO_PREFIXO + colecao, []); brutos[colecao] = Array.isArray(e) ? e : []; }
     return brutos[colecao];
   }
   function listaAtual(colecao, ordenar) {
@@ -580,7 +784,8 @@
 
   // Versões antigas guardavam neste aparelho o que era feito sem banco (cada tipo numa chave).
   // Agora tudo passa pela fila: o que sobrou lá vai para o banco uma vez, com o mesmo id.
-  function migrarDadosLocaisAntigos() {
+  async function migrarDadosLocaisAntigos() {
+    const prontas = [];
     const mover = (chave, colecao, completar) => {
       const lista = lerLS(chave, null);
       if (lista === null) return;
@@ -591,7 +796,7 @@
           enfileirar('set', colecao + '/' + id, completar ? completar(dados) : dados);
         });
       }
-      apagarLS(chave);
+      prontas.push(chave);
     };
     mover('margem_brands', 'empresas', d => ({ createdAt: Date.now(), ...d }));
     mover('auriverde_produtores', 'produtores');
@@ -604,11 +809,15 @@
       if (k.startsWith('auriverde_visitas_')) mover(k, 'produtores/' + k.slice('auriverde_visitas_'.length) + '/visitas');
       else if (k.startsWith('auriverde_medias_')) mover(k, 'produtores/' + k.slice('auriverde_medias_'.length) + '/medias');
     });
+    // só apaga a lista antiga depois que a fila está gravada
+    if (prontas.length && await descarregarFila()) prontas.forEach(apagarLS);
   }
 
   async function prepararBanco() {
-    carregarFila();
-    if (!MODO_TV) migrarDadosLocaisAntigos();
+    await prepararGuarda();
+    await carregarFila();
+    if (!MODO_TV) await migrarDadosLocaisAntigos();
+    pedirArmazenamentoPermanente();
     let db = null;
     try { db = await claude.use('db'); } catch (e) { db = null; }
     dbBruto = db || null;
@@ -4824,6 +5033,8 @@
   // (lado maior até 1600 px, em JPEG, abaixo de ~170 KB). A visita guarda só a lista
   // [{id, mini}] com uma miniatura bem pequena, que é o que aparece no cartão; a foto
   // inteira só é baixada quando alguém toca nela. Sem sinal, entra na fila como o resto.
+  // Foto nova vai para o Supabase Storage (bucket "fotos", <produtor>/<foto>.jpg) e no banco fica só o endereço (storage) e
+  // a miniatura. As antigas têm a foto dentro do registro (dataUrl) e continuam valendo. Sem o bucket, tudo fica como antes.
   const FOTOS_MAX = 4;
   const FOTO_MAX_CHARS = 230000;
   var fotosForm = [], fotosRemovidas = [], fotosPreparando = 0;
@@ -4831,6 +5042,48 @@
   var fotoCtx = FOTO_CTX_VISITA;
   var fvLista = [], fvIndice = 0, fvPid = null;
   const fotoCache = {};
+
+  const RE_FOTO = /^produtores\/([^/]+)\/fotos\/([^/]+)$/;
+  const STORAGE_PAUSA_MS = 10 * 60000;
+  let storageDeNovoEm = 0;   // o Storage recusou (ainda sem o bucket?): por 10 minutos as fotos vão para o banco, como antes
+  function usaStorage() { return !DEMO_ATIVO && !!window.auriverdeFotos; }
+  function caminhoStorage(caminho) { const m = RE_FOTO.exec(caminho); return m ? m[1] + '/' + m[2] + '.jpg' : ''; }
+  function blobDeDataUrl(url) {
+    const i = url.indexOf(','), bin = atob(url.slice(i + 1)), u8 = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+    return new Blob([u8], { type: (/^data:([^;,]+)/.exec(url) || [])[1] || 'image/jpeg' });
+  }
+  async function enviarFotoDaFila(op, ref) {
+    if (usaStorage() && Date.now() >= storageDeNovoEm) {
+      const cam = caminhoStorage(op.caminho);
+      if (await window.auriverdeFotos.enviar(cam, blobDeDataUrl(op.dados.dataUrl))) {
+        const { dataUrl, ...resto } = op.dados;
+        return ref.set({ ...resto, storage: cam });
+      }
+      storageDeNovoEm = Date.now() + STORAGE_PAUSA_MS;
+    }
+    return ref.set(op.dados);
+  }
+  async function apagarFotoDoStorage(op, ref) {
+    await window.auriverdeFotos.apagar(caminhoStorage(op.caminho));   // sem internet dá erro e a operação espera na fila
+    return ref.delete();
+  }
+  function gravarFoto(pid, f, dados) {
+    gravar('foto', 'produtores/' + pid + '/fotos/' + f.id, { ...dados, dataUrl: f.full, mini: f.mini, largura: f.w, altura: f.h, criadoPor: viewerId || null });
+    fotoCache[f.id] = f.full;
+  }
+  // a foto inteira: { url } ou { semConexao } ou {} (não existe)
+  async function obterFoto(pid, id) {
+    if (fotoCache[id]) return { url: fotoCache[id] };
+    const d = await lerDocumento('produtores/' + pid + '/fotos/' + id);
+    let url = d && d.dataUrl;
+    if (d && !url && d.storage && window.auriverdeFotos) {
+      try { const b = await comPrazo(window.auriverdeFotos.baixar(d.storage), 30000); if (b) url = await lerArquivoComoURL(b); }
+      catch (e) { return { semConexao: true }; }
+    }
+    if (url) { fotoCache[id] = url; return { url }; }
+    return d === undefined ? { semConexao: true } : {};
+  }
 
   function lerArquivoComoURL(file) {
     return new Promise((res, rej) => {
@@ -4937,10 +5190,7 @@
   // grava as fotos novas, apaga as removidas e devolve a lista que vai na visita
   function gravarFotosDaVisita(pid, vid, chave) {
     fotosForm.filter(f => f.nova).forEach(f => {
-      gravar('set', 'produtores/' + pid + '/fotos/' + f.id, {
-        [chave || 'visitaId']: vid, dataUrl: f.full, largura: f.w, altura: f.h, criadoPor: viewerId || null, criadoEm: Date.now()
-      });
-      fotoCache[f.id] = f.full;
+      gravarFoto(pid, f, { [chave || 'visitaId']: vid, criadoEm: Date.now() });
       f.nova = false;
     });
     fotosRemovidas.forEach(id => gravar('delete', 'produtores/' + pid + '/fotos/' + id));
@@ -4968,15 +5218,14 @@
     img.classList.toggle('borrada', !pronta);
     $('fv-status').textContent = pronta ? '' : 'Carregando a foto…';
     if (pronta) return;
-    const doc = await lerDocumento('produtores/' + fvPid + '/fotos/' + f.id);
+    const r = await obterFoto(fvPid, f.id);
     if (fvLista[fvIndice] !== f || $('foto-viewer').hidden) return;
-    if (doc && doc.dataUrl) {
-      fotoCache[f.id] = doc.dataUrl;
-      img.src = doc.dataUrl;
+    if (r.url) {
+      img.src = r.url;
       img.classList.remove('borrada');
       $('fv-status').textContent = '';
     } else {
-      $('fv-status').textContent = doc === undefined ? 'Sem conexão: mostrando a miniatura.' : 'Esta foto não foi encontrada.';
+      $('fv-status').textContent = r.semConexao ? 'Sem conexão: mostrando a miniatura.' : 'Esta foto não foi encontrada.';
     }
   }
   function fecharVisualizador() { $('foto-viewer').hidden = true; $('fv-img').removeAttribute('src'); }
@@ -5006,7 +5255,7 @@
   async function lerDocumento(caminho) {
     let ult = null;
     for (let i = fila.length - 1; i >= 0; i--) if (fila[i].caminho === caminho) { ult = fila[i]; break; }
-    if (ult && ult.tipo === 'set') return { ...clonar(ult.dados), id: idDe(caminho) };
+    if (ult && (ult.tipo === 'set' || ult.tipo === 'foto')) return { ...clonar(ult.dados), id: idDe(caminho) };
     if (ult && ult.tipo === 'delete') return null;
     if (!dbRef) return undefined;
     try {
@@ -6639,9 +6888,8 @@
     const antes = lerLS(TELA_KEY, null);
     if (!ehTela) { if (antes) apagarLS(TELA_KEY); return; }
     if (!viewerId || antes === viewerId) return;
-    const ks = [];
-    try { for (let i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i)); } catch (e) {}
-    ks.forEach(k => { if (k && /^auriverde_(demo_)?espelho_/.test(k)) apagarLS(k); });
+    chavesLS().forEach(k => { if (RE_ESPELHO.test(k)) apagarLS(k); });
+    apagarDaGuarda(RE_ESPELHO).then(() => { if (brutos.usuarios) espelhar('usuarios'); });
     Object.keys(brutos).forEach(c => { if (c !== 'usuarios') delete brutos[c]; });
     gravarLS(TELA_KEY, viewerId);
   }
@@ -7222,6 +7470,77 @@
   }
   $('adm-atividades-atualizar').addEventListener('click', carregarAtividades);
 
+  // ---- mover as fotos antigas para o Storage (e desfazer) ----
+  // Uma foto por vez: sobe, baixa de volta, compara byte a byte e só então tira a foto de dentro do banco.
+  // Dá para parar e continuar depois: o que já foi movido é pulado.
+  let movendoFotos = false, pararFotos = false;
+  async function mesmosBytes(a, b) {
+    if (!a || !b || a.size !== b.size) return false;
+    const [x, y] = [new Uint8Array(await a.arrayBuffer()), new Uint8Array(await b.arrayBuffer())];
+    return x.every((v, i) => v === y[i]);
+  }
+  async function moverUmaFoto(caminho) {
+    const ref = dbRef.doc(caminho), snap = await ref.get(), d = snap.exists ? snap.data() : null;
+    if (!d || !d.dataUrl) return 'pulou';
+    const cam = caminhoStorage(caminho), blob = blobDeDataUrl(d.dataUrl);
+    if (!(await window.auriverdeFotos.enviar(cam, blob))) return 'recusada';
+    if (!(await mesmosBytes(blob, await window.auriverdeFotos.baixar(cam)))) return 'diferente';
+    const mini = d.mini || reduzirImagem(await carregarImagem(d.dataUrl), 220, 0.6).url;
+    try { await ref.update({ storage: cam, mini, movidaEm: Date.now(), dataUrl: null }); }
+    catch (e) { if (e && e.code === 'invalid_argument') await window.auriverdeFotos.apagar(cam).catch(() => {}); throw e; }   // apagaram a foto no meio
+    return 'ok';
+  }
+  async function voltarUmaFoto(caminho) {
+    const ref = dbRef.doc(caminho), snap = await ref.get(), d = snap.exists ? snap.data() : null;
+    if (!d || d.dataUrl || !d.storage || !d.movidaEm) return 'pulou';   // só as que foram movidas
+    const b = await window.auriverdeFotos.baixar(d.storage);
+    if (!b) return 'recusada';
+    const dataUrl = await lerArquivoComoURL(b);
+    await ref.update({ dataUrl, storage: null, movidaEm: null });
+    const volta = await ref.get();
+    if (!volta.exists || volta.data().dataUrl !== dataUrl) { await ref.update({ storage: d.storage, movidaEm: d.movidaEm }); return 'diferente'; }
+    await window.auriverdeFotos.apagar(d.storage);
+    return 'ok';
+  }
+  async function passarFotos(fn, feitoTxt) {
+    if (!ehAdmin() || movendoFotos) return;
+    if (!usaStorage() || !dbRef) { avisar(DEMO_ATIVO ? 'Na demonstração as fotos não saem do lugar.' : 'Conecte na internet para mexer nas fotos.'); return; }
+    movendoFotos = true; pararFotos = false;
+    $('fotos-mover').hidden = $('fotos-voltar').hidden = true; $('fotos-parar').hidden = false;
+    const n = { ok: 0, pulou: 0, recusada: 0, diferente: 0 };
+    let motivo = '';
+    const st = $('fotos-st');
+    try {
+      st.textContent = 'Procurando as fotos…';
+      const l = await window.auriverdeFotos.caminhos();
+      for (let i = 0; i < l.length && !pararFotos; i++) {
+        st.textContent = 'Conferindo ' + (i + 1) + ' de ' + l.length + '…';
+        let r;
+        try { r = await comPrazo(fn(l[i]), 90000); }
+        catch (e) {
+          if (e && e.code === 'invalid_argument') { n.recusada++; continue; }
+          motivo = 'Parou: a internet falhou. Toque de novo para continuar de onde parou.'; break;
+        }
+        n[r]++;
+        if (r === 'recusada' && !n.ok) { motivo = 'O Storage recusou a primeira foto. Confira se o bucket "fotos" e as regras já foram criados no Supabase.'; break; }
+        if (r === 'ok') await new Promise(x => setTimeout(x, 250));   // aos poucos
+      }
+    } catch (e) { motivo = 'Não consegui ler a lista de fotos. Confira a internet.'; }
+    movendoFotos = false;
+    $('fotos-mover').hidden = $('fotos-voltar').hidden = false; $('fotos-parar').hidden = true;
+    const falhou = n.recusada + n.diferente;
+    st.textContent = [plural(n.ok, 'foto ' + feitoTxt, 'fotos ' + feitoTxt.replace(/a\b/, 'as')), n.pulou ? n.pulou + ' já estavam certas' : '',
+      falhou ? falhou + ' não deram certo e ficaram como estavam' : '', pararFotos ? 'Parado por você' : motivo].filter(Boolean).join('. ') + '.';
+    if (n.ok) registrarAtividade('editou', 'configuracoes', '', plural(n.ok, 'foto ' + feitoTxt, 'fotos ' + feitoTxt));
+  }
+  $('fotos-mover').addEventListener('click', async () => {
+    if (await confirmar('Mover as fotos antigas para o Storage? Cada uma é conferida antes de sair do banco. Deixe o app aberto e na internet.', 'Mover')) passarFotos(moverUmaFoto, 'movida');
+  });
+  $('fotos-voltar').addEventListener('click', async () => {
+    if (await confirmar('Voltar para o banco as fotos que foram movidas? As fotos novas, que já nasceram no Storage, continuam lá.', 'Desfazer')) passarFotos(voltarUmaFoto, 'devolvida');
+  });
+  $('fotos-parar').addEventListener('click', () => { pararFotos = true; });
+
   // ---- backup completo ----
   // Tudo de todas as coleções, inclusive o que foi arquivado. Fotos entram só como contagem.
   function achatar(obj, prefixo, out) {
@@ -7581,11 +7900,24 @@
     // com um setor só (Manutenção), o cartão de setores não tem o que escolher
     $('mais-setores-card').hidden = true;   // Manutenção e Venda agora são abas da barra de baixo
     $('app-versao').textContent = 'Auriverde Posto 66 · versão ' + APP_VERSAO;
+    renderSobre();
     if (!$('os-rel-mes').value) $('os-rel-mes').value = mesAtualISO();
     $('mais-quem').textContent = [nomeParaSaudar(), acesso.dono ? 'Administrador (dono do app)' : nomePapel(acesso.papel)].filter(Boolean).join(' · ');
     const meus = meusSetores().map(id => SETOR[id].nome);
     $('mais-meus-setores').textContent = meus.length ? 'Seus setores: ' + meus.join(', ') + '. Encaminhamentos para eles chegam para você.' : 'Você ainda não faz parte de nenhum setor.';
     showView('mais');
+  }
+  // Mais → Sobre: espaço usado no aparelho e o que espera envio
+  const tamanhoTxt = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : b < 1073741824 ? numTxt(Math.round(b / 104857.6) / 10) + ' MB' : numTxt(Math.round(b / 107374182.4) / 10) + ' GB';
+  async function renderSobre() {
+    const n = itensNaFila();
+    $('sobre-fila').textContent = n ? plural(n, 'item esperando envio', 'itens esperando envio') : 'Tudo enviado';
+    $('sobre-fila').classList.toggle('alerta', n > 0);
+    let e = null, fixo = null;
+    try { e = await navigator.storage.estimate(); } catch (x) {}
+    try { fixo = await navigator.storage.persisted(); } catch (x) {}
+    $('sobre-espaco').textContent = e && e.usage != null ? tamanhoTxt(e.usage) + (e.quota ? ' de ' + tamanhoTxt(e.quota) : '') : 'O aparelho não informa';
+    $('sobre-fixo').textContent = !guardaOk ? 'Guardando do jeito antigo (até 5 MB)' : fixo ? 'Protegido: o aparelho não apaga sozinho' : 'O aparelho pode apagar se faltar espaço';
   }
   $('mais-rota').addEventListener('click', () => abrirRota());
   $('mais-medias').addEventListener('click', () => { mediasVoltarPara = 'mais'; renderMediasTabela(); showView('medias'); });
@@ -15212,7 +15544,7 @@
   // primeira vez neste aparelho: já guarda a cópia, para o catálogo abrir depois na propriedade, sem sinal
   function guardarTabelasNoAparelho() {
     if (!(podeLancar('visitas') || podeVer('vendas') || podeVer('calc'))) return;
-    if (lerLS(ESPELHO_PREFIXO + 'tabelas-preco', []).length) return;
+    if (lerEspelho(ESPELHO_PREFIXO + 'tabelas-preco', []).length) return;
     lerTabelasPreco().catch(() => {});
   }
   async function carregarTabelaConforto(f) {
@@ -15269,6 +15601,7 @@
   async function abrirConfiguradorConforto() {
     try { await carregarFornecedor(ccForn); }
     catch (e) { avisar('Não consegui abrir a tabela de preços: ' + (e && e.message ? e.message : e)); return; }
+    if (ccForn === 'kit' && !ccTabela.some(i => ccQtd[i.id] > 0)) aplicarPista();
     renderConfigurador();
     $('modal-conforto').hidden = false;
     $('cz-sheet').scrollTop = 0; $('cz-principal').scrollTop = 0;
@@ -15521,7 +15854,11 @@
   // até quantos metros de pista vai a bomba de 1,5 CV (acima disso, a de 3 CV) e metros de pista por ventilador.
   const REGRAS_ASPERSAO = { espacoBico: 1.6, barraCano: 6, barrasGalvanizado: 1, metrosBomba3cv: 20, metrosPorVentilador: 10 };
   // m = metros de pista, L = linhas de bicos, d = distância da bomba até a pista (m), P = nº de postes
-  let ccPista = { m: 50, L: 1, d: 0, P: null, calculado: false };
+  const PISTA_KEY = 'auriverde_pista';   // a última medida usada (neste aparelho)
+  let ccPista = (() => {
+    const u = lerLS(PISTA_KEY, null) || {}, n = v => (Number(v) > 0 ? Number(v) : null);
+    return { m: n(u.m) || 50, L: n(u.L) || 1, d: n(u.d) || 0, P: n(u.P), calculado: false };
+  })();
   const paraCima = x => Math.ceil(x - 1e-9);
   function contaPista(p) {
     const R = REGRAS_ASPERSAO;
@@ -15560,6 +15897,7 @@
     const c = contaPista(ccPista);
     ccTabela.forEach(i => { const q = qtdPistaDoItem(i.descricao, c); if (q == null) return; if (q > 0) ccQtd[i.id] = q; else delete ccQtd[i.id]; });
     ccPista.calculado = true;
+    gravarLS(PISTA_KEY, { m: ccPista.m, L: ccPista.L, d: ccPista.d, P: ccPista.P });
   }
   function pintarPista() {
     const kit = ccForn === 'kit';
@@ -15570,7 +15908,7 @@
     const res = $('cz-pista-res'), av = $('cz-pista-aviso');
     let aviso = '';
     if (!pistaOk()) { res.textContent = ''; aviso = 'Informe os metros de pista e as linhas de bicos.'; }
-    else if (!ccPista.calculado) res.textContent = 'Agora estão as quantidades do kit padrão. Mude um campo para calcular pela pista.';
+    else if (!ccPista.calculado) res.textContent = 'Digite os metros de pista para montar o kit.';
     else {
       const c = contaPista(ccPista);
       res.textContent = [plural(c.bicos, 'bico', 'bicos'), plural(c.canos, 'barra de cano', 'barras de cano'), 'bomba ' + (c.bomba3 ? '3 CV' : '1,5 CV'),
@@ -15708,11 +16046,12 @@
     try { await carregarFornecedor(f); } catch (e) { avisar('Não consegui abrir a tabela de preços: ' + (e && e.message ? e.message : e)); return; }
     ccQtd = {};
     zerarRebanhoAplicado();
-    // o kit já vem montado: cada item com a quantidade padrão
+    // itens do kit que a conta da pista não mexe: a quantidade padrão
     ccTabela.forEach(i => { if (Number(i.qtdPadrao) > 0 && !(ccTipo === 'compost' && (i.grupo === 'BAIAS' || i.grupo === 'FREE STALL'))) ccQtd[i.id] = Number(i.qtdPadrao); });
-    // voltou para o kit depois de já ter dimensionado: refaz a conta com os mesmos campos
-    if (f === 'kit' && ccPista.calculado) aplicarPista();
+    // o kit já abre com a conta feita pela última medida usada, e os metros prontos para trocar
+    if (f === 'kit') aplicarPista();
     renderConfigurador();
+    if (f === 'kit') { $('cz-pista').scrollIntoView({ block: 'nearest' }); $('cz-p-metros').focus({ preventScroll: true }); $('cz-p-metros').select(); }
   }
   $('nav-conforto').addEventListener('click', abrirConfiguradorConforto);
   $('cc-tipo').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
@@ -16668,9 +17007,7 @@
       const tecNome = v.tecnicoId ? (nomeReal(v.tecnicoId) || (perfis[v.tecnicoId] && perfis[v.tecnicoId].name) || '') : ((v.revisao && v.revisao.responsavelTecnico) || '');
       const fotosFull = [];
       for (const f of (v.fotos || []).slice(0, 4)) {
-        let url = fotoCache[f.id];
-        if (!url) { const d = await lerDocumento('produtores/' + pid + '/fotos/' + f.id); url = d && d.dataUrl; if (url) fotoCache[f.id] = url; }
-        fotosFull.push(url || f.mini);
+        fotosFull.push((await obterFoto(pid, f.id)).url || f.mini);
       }
       const doc = registrarFontePdf(new JsPDF({ unit: 'mm', format: 'a4' }));
       const W = 210, H = 297, M = 14, LARG = W - 2 * M;
@@ -20657,11 +20994,11 @@
     const box = $('offline-note');
     const det = $('fila-detalhe');
     if (box.hidden) { det.hidden = true; box.classList.remove('aberta'); return; }
-    const n = fila.filter(o => !/^(atividades|acessos)\//.test(o.caminho)).length;
+    const n = itensNaFila();
     const curto = $('fila-curto');
     curto.innerHTML = '';
     curto.appendChild(iconeSvg(!dbRef ? 'cloud-off' : 'refresh-cw'));
-    curto.appendChild(document.createTextNode(n ? plural(n, 'registro aguardando envio', 'registros aguardando envio') + (enviandoFila ? ' · enviando…' : '') : 'Sem conexão com o banco'));
+    curto.appendChild(document.createTextNode(filaSoNaMemoria && n ? avisoSemEspaco(n) : n ? plural(n, 'registro aguardando envio', 'registros aguardando envio') + (enviandoFila ? ' · enviando…' : '') : 'Sem conexão com o banco'));
     box.classList.toggle('enviando', !!enviandoFila);
     $('fila-detalhe-txt').textContent = $('fila-texto').textContent.replace(/^⏳\s*/, '');
   }
@@ -20980,10 +21317,10 @@
     demoPrep(ligado ? 'Abrindo o modo demonstração…' : 'Voltando aos dados reais…', 1, '');
     setTimeout(() => { try { location.reload(); } catch (e) {} }, 350);
   }
-  function limparLocalDemo() {
-    const ks = [];
-    try { for (let i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i)); } catch (e) {}
-    ks.forEach(k => { if (k && (k.startsWith('auriverde_demo_espelho_') || k === 'auriverde_demo_fila_envio' || k === 'auriverde_demo_rota')) apagarLS(k); });
+  async function limparLocalDemo() {
+    if (DEMO_ATIVO) { fila = []; await descarregarFila(); }
+    await apagarDaGuarda(/^auriverde_demo_espelho_/, 'auriverde_demo_fila_envio');
+    chavesLS().forEach(k => { if (k && (k.startsWith('auriverde_demo_espelho_') || k === 'auriverde_demo_fila_envio' || k === 'auriverde_demo_rota')) apagarLS(k); });
   }
   async function demoMarca() {
     const s = await comPrazo(dbBruto.doc('demo_sistema/demo').get(), 15000);
@@ -20998,7 +21335,7 @@
       demoPrep('Preparando os dados de demonstração…', 0.02, 'Isso leva alguns segundos.');
       const marca = await demoMarca();
       // dados de outro dia são recriados, para as datas (visitas marcadas, preventivas) valerem a partir de hoje
-      if (!marca || marca.geradoEm !== todayISO()) { await demoApagarDados(); limparLocalDemo(); await demoCriarDados(); }
+      if (!marca || marca.geradoEm !== todayISO()) { await demoApagarDados(); await limparLocalDemo(); await demoCriarDados(); }
       demoRecarregar(true);
     } catch (e) {
       demoPrep(null);
@@ -21017,7 +21354,7 @@
     try {
       demoPrep('Recriando os dados de demonstração…', 0.02, 'Isso leva alguns segundos.');
       await demoApagarDados();
-      limparLocalDemo();
+      await limparLocalDemo();
       await demoCriarDados();
       demoRecarregar(true);
     } catch (e) {
@@ -22091,8 +22428,7 @@
     const id = novoId();
     const fotos = [];
     if (pdcFoto) {
-      gravar('set', 'produtores/' + p.id + '/fotos/' + pdcFoto.id, { visitaId: id, dataUrl: pdcFoto.full, largura: pdcFoto.w, altura: pdcFoto.h, criadoPor: viewerId || null, criadoEm: agora });
-      fotoCache[pdcFoto.id] = pdcFoto.full;
+      gravarFoto(p.id, pdcFoto, { visitaId: id, criadoEm: agora });
       fotos.push({ id: pdcFoto.id, mini: pdcFoto.mini });
     }
     const doc = {
@@ -23225,7 +23561,7 @@
     TV_COLECOES.forEach(c => assinar(c, (l, confiavel) => {
       TV_RECEBE[c](l);
       const doBancoMesmo = confiavel && !!dbRef;
-      if (doBancoMesmo || lerLS(ESPELHO_PREFIXO + c, null) !== null) tvProntas.add(c);
+      if (doBancoMesmo || lerEspelho(ESPELHO_PREFIXO + c, null) !== null) tvProntas.add(c);
       if (c === 'ordens' && confiavel) ordensConfiavel = true;
       if (doBancoMesmo && !tvBuscando) tvMarcarAtualizado();   // na busca de 5 em 5 minutos só marca no fim, se veio tudo
       tvAgendarRender();
@@ -23254,10 +23590,10 @@
   }
   function tvIniciarPacote() {
     // o que já está guardado neste aparelho aparece na hora (e vale sem internet)
-    tvPessoas = lerLS(TV_PESSOAS_KEY, null);
+    tvPessoas = lerEspelho(TV_PESSOAS_KEY, null);
     if (!Array.isArray(tvPessoas)) tvPessoas = null;
     tvJuntarPessoas();
-    TV_COLECOES.forEach(c => { const l = lerLS(ESPELHO_PREFIXO + c, null); if (Array.isArray(l)) { TV_RECEBE[c](l); tvProntas.add(c); } });
+    TV_COLECOES.forEach(c => { const l = lerEspelho(ESPELHO_PREFIXO + c, null); if (Array.isArray(l)) { TV_RECEBE[c](l); tvProntas.add(c); } });
     tvBuscarPacote(true);
   }
   async function tvBuscarPacote(inteiro) {
@@ -23274,7 +23610,7 @@
         if (inteiro) tvPacoteInteiroEm = Date.now();
         TV_COLECOES.forEach(c => { const l = Array.isArray(data[c]) ? data[c] : []; brutos[c] = l; espelhar(c); TV_RECEBE[c](l); tvProntas.add(c); });
         tvPessoas = Array.isArray(data.usuarios) ? data.usuarios : [];
-        gravarLS(TV_PESSOAS_KEY, tvPessoas);
+        gravarEspelho(TV_PESSOAS_KEY, tvPessoas);
         tvJuntarPessoas();
         tvMarca = data.marca || '';
       }

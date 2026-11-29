@@ -1,12 +1,14 @@
 {
   "name": "auriverde-posto66",
   "private": true,
-  "description": "Gera as versões compactadas do app (css/app.min.css e js/app.min.js). Ver README.",
+  "description": "Gera as versões compactadas do app (css/app.min.css e js/app.min.js) e roda os testes. Ver README.",
   "type": "module",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "test": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "esbuild": "0.24.2"
   }
 }
