@@ -1,4 +1,4 @@
-import { test, expect, entrarDemo, escolherProdutor, janelaPorCima, ultimaOS } from './ajuda.mjs';
+import { test, expect, entrarDemo, abrirBloco, escolherProdutor, janelaPorCima, ultimaOS } from './ajuda.mjs';
 
 test.describe('entrar', () => {
   for (const [id, nome] of [['leite', 'Leite'], ['aves', 'Aves'], ['suinos', 'Suínos']]) {
@@ -51,6 +51,7 @@ test.describe('Manutenção', () => {
 test('concluir uma OS com peça e assinatura', async ({ app }) => {
   await entrarDemo(app);
   await app.evaluate(() => { openProdutor(produtores[0].id, { aba: 'visitas' }); openVisitaModal(null, { status: 'andamento', categoria: 'ordenha', motivo: 'teste' }); });
+  await abrirBloco(app, 'pecas', 'frases');
   await app.locator('#os-add-peca').click();
   await app.locator('#ct-busca').fill('canzil');
   await app.locator('#ct-lista .pe-item', { hasText: /canzil teste/i }).click();
@@ -99,6 +100,7 @@ test('Venda rápida com 2 produtos do catálogo e equipamento na ficha', async (
 test('catálogo de uma OS de Suínos abre em Suínos', async ({ app }) => {
   await entrarDemo(app);
   await app.evaluate(() => { openProdutor(produtores[0].id, { aba: 'visitas' }); openVisitaModal(null, { status: 'andamento', categoria: 'suinos' }); });
+  await abrirBloco(app, 'pecas', 'frases');
   await app.locator('#os-add-peca').click();
   await expect(app.locator('#ct-ativ .ativ-op.on')).toHaveText('Suínos');
   expect(await janelaPorCima(app)).toBe('modal-cat');
@@ -119,7 +121,7 @@ test('kit de aspersão: 50 m, 1 linha e 10 postes', async ({ app }) => {
   // na próxima vez, a última medida já vem preenchida
   await app.locator('#cz-p-metros').fill('18');
   await app.reload();
-  await app.locator('[data-como=admin]').click();
+  await expect(app.locator('#view-home')).toBeVisible();   // quem já entrou abre direto
   await app.evaluate(async () => { await abrirConfiguradorConforto(); await trocarFornConforto('kit'); });
   await expect(app.locator('#cz-p-metros')).toHaveValue('18');
   const k2 = await kit();

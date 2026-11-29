@@ -55,12 +55,10 @@
       await new Promise((resolve) => {
         try {
           const tx = idb.transaction(LOJA, 'readonly');
-          const req = tx.objectStore(LOJA).openCursor();
-          req.onsuccess = () => {
-            const c = req.result;
-            if (c) { mem.set(c.key, c.value); c.continue(); } else resolve();
-          };
-          req.onerror = () => resolve();
+          // tudo de uma vez: um por um (cursor) demora meio segundo com alguns meses de uso
+          const loja = tx.objectStore(LOJA), ks = loja.getAllKeys(), vs = loja.getAll();
+          tx.oncomplete = () => { ks.result.forEach((k, i) => mem.set(k, vs.result[i])); resolve(); };
+          tx.onerror = tx.onabort = () => resolve();
         } catch (e) { resolve(); }
       });
     })();

@@ -2,7 +2,8 @@
 import { test, expect, entrarDemo, janelaPorCima, ultimaOS, jsPDF } from './ajuda.mjs';
 
 const SEM_CUSTO = /custo|margem|lucro|comiss/i;
-const novaOS = (app, o = {}) => app.evaluate(o => { openProdutor(produtores[0].id, { aba: 'visitas' }); openVisitaModal(null, { status: 'andamento', categoria: 'ordenha', motivo: 'teste', ...o }); }, o);
+const novaOSCurta = (app, o = {}) => app.evaluate(o => { openProdutor(produtores[0].id, { aba: 'visitas' }); openVisitaModal(null, { status: 'andamento', categoria: 'ordenha', motivo: 'teste', ...o }); }, o);
+const novaOS = async (app, o) => { await novaOSCurta(app, o); await app.evaluate(() => OS_DOBRAS.forEach(d => abrirDobraOS(d[0]))); };
 async function assinar(app) {
   const cv = app.locator('#os-assin-canvas');
   await cv.evaluate(e => e.scrollIntoView({ block: 'center' }));
@@ -57,11 +58,16 @@ test('kits: cadastro no Administrador e lançar na OS, na venda e no orçamento'
   await app.locator('#venda-kit').click();
   await app.locator('#kt-lista .pe-item', { hasText: 'Kit teste' }).click();
   expect(await app.evaluate(() => formItens.map(i => [i.quantidade, i.precoUnit > 0]))).toEqual([[4, true], [1, true]]);
-  // exemplo sem peça ligada ao catálogo: entra só o nome e avisa
+  // exemplo sem peça ligada ao catálogo: entra só o nome, com um aviso discreto em cima das peças
   await novaOS(app);
+  await expect(app.locator('#os-kit-aviso')).toBeHidden();
   await app.locator('#os-add-kit').click();
   await app.locator('#kt-lista .pe-item', { hasText: 'Reparo de pulsador' }).click();
-  await expect(app.locator('#dialogo-msg')).toContainText('não estão ligadas ao catálogo');
+  await expect(app.locator('#os-kit-aviso')).toHaveText('2 peças do kit sem preço');
+  await expect(app.locator('#dialogo')).toBeHidden();
+  await app.locator('#os-pecas-lista .pu').first().fill('10');
+  await app.locator('#os-pecas-lista .pu').first().blur();
+  await expect(app.locator('#os-kit-aviso')).toHaveText('1 peça do kit sem preço');
 });
 
 test('ditado: microfone nos campos da OS', async ({ app }) => {
@@ -195,13 +201,10 @@ test('QR do equipamento: etiqueta, leitura e só com login', async ({ app }) => 
   expect(r.textos).not.toMatch(SEM_CUSTO);
   expect([r.lido, r.volta]).toEqual([r.link, { pid: r.pid, eid: r.eid }]);
   expect(r.link).not.toContain(r.nome.split(' ')[0]);   // só códigos no endereço
-  // pelo endereço: antes de entrar não mostra nada; depois abre o equipamento
+  // pelo endereço: quem já entrou abre direto no equipamento
   await app.goto('/?eq=' + r.pid + '/' + r.eid);
-  await app.locator('[data-como=admin]').waitFor();
-  await expect(app.locator('#modal-equip-ver')).toBeHidden();
-  expect(app.url()).not.toContain('eq=');
-  await app.locator('[data-como=admin]').click();
   await expect(app.locator('#modal-equip-ver')).toBeVisible({ timeout: 15000 });
+  expect(app.url()).not.toContain('eq=');
   await app.locator('#eqv-nova-os').click();
   await expect(app.locator('#modal-visita')).toBeVisible();
   expect(await app.evaluate(() => [osStatus, osEquipSel])).toEqual(['andamento', [r.eid]]);

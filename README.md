@@ -81,6 +81,15 @@ O espaço do banco só diminui de verdade depois de um `vacuum full public.docs;
 - Os contatos e o último número impresso ficam em `config/etiquetas` (Administração → Etiquetas).
 - Regras do banco: `supabase/etiquetas.sql`. Sem elas, a página sem login usa os contatos que vêm no app e a trava contra ligar duas vezes fica só na tela.
 
+## Abrir rápido e OS antigas
+- O Início aparece primeiro; vendas, orçamentos, peças e o resto carregam depois. Na memória ficam inteiras só as OS abertas e as dos
+  últimos 90 dias; das antigas fica um resumo (número, data, produtor, peças trocadas), usado na numeração e no plano preventivo.
+- As antigas ficam no aparelho (`auriverde_espelho_antigas_…`, no IndexedDB, uma lista por mês, refeita uma vez por dia) e vêm inteiras
+  quando alguém abre: "Carregar mais", busca, Painel da diretoria e relatório do mês. A ficha do produtor lê as OS dele direto.
+- Quem já entrou no aparelho abre direto na última atividade. "Sair da conta" fica em Mais.
+- **Esquecidas**: OS atrasada há mais de 30 dias. Só muda de lugar na tela. A Faxina da semana aparece na segunda-feira.
+- `npm test` mede o Início com 600 OS e 600 vendas, CPU 4x mais lenta: tem que ficar abaixo de 2 s (`tests/seis-meses.mjs` cria os dados).
+
 ## Backup automático
 A tarefa **Backup semanal do banco** (aba **Actions**) roda todo domingo às 03:20 e guarda por 90 dias a tabela `docs`, sem as fotos.
 O repositório é público, então o arquivo sai cifrado. Cadastre em **Settings → Secrets and variables → Actions → New repository secret**:

@@ -460,6 +460,31 @@
     carregando.set(colecao, p);
     return p;
   }
+  // Janela das OS: só as abertas e as de uma data para cá (o resto vem quando alguém precisa, por antigas())
+  const ABERTAS = '(aberta,agendada,andamento)';
+  async function lerPaginas(montar) {
+    const pagina = 500, out = [];
+    for (let de = 0; ; de += pagina) {
+      const linhas = await exec(comPrazoTv(montar(sb.from('docs').select('path,dados')).order('path').range(de, de + pagina - 1)));
+      out.push(...(linhas || []));
+      if (!linhas || linhas.length < pagina) return out;
+    }
+  }
+  function carregarJanela(colecao, corte) {
+    const chave = colecao + '|janela';
+    if (carregando.has(chave)) return carregando.get(chave);
+    const p = (async () => {
+      const linhas = await lerPaginas((q) => q.eq('colecao', colecao).or('dados->>data.gte.' + corte + ',dados->>data.is.null,dados->>data.eq.,dados->>status.in.' + ABERTAS));
+      const c = cacheDe(colecao);
+      c.docs = new Map(linhas.map((l) => [l.path, l.dados]));
+      c.carregado = true;
+      c.janela = corte;
+      avisar(colecao);
+    })().finally(() => carregando.delete(chave));
+    carregando.set(chave, p);
+    return p;
+  }
+  const recarregar = (colecao) => (cacheDe(colecao).janela ? carregarJanela(colecao, cacheDe(colecao).janela) : carregarColecao(colecao));
   async function buscarDoc(caminho) {
     const linhas = await exec(sb.from('docs').select('path,dados').eq('path', caminho).limit(1));
     const dados = linhas && linhas[0] ? linhas[0].dados : undefined;
@@ -504,7 +529,7 @@
             caiu = false;
             // voltou a conexão: recarrega o que está na tela para não perder nada
             const vistas = new Set();
-            assinaturas.forEach((s) => { const c = s.colecao || colecaoDe(s.caminhoDoc); if (!vistas.has(c)) { vistas.add(c); carregarColecao(c).catch(() => {}); } });
+            assinaturas.forEach((s) => { const c = s.colecao || colecaoDe(s.caminhoDoc); if (!vistas.has(c)) { vistas.add(c); recarregar(c).catch(() => {}); } });
           }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           caiu = true;
@@ -560,6 +585,18 @@
       where(campo, op, valor) { return refColecao(colecao, { ...q, filtros: q.filtros.concat([[campo, op, valor]]) }); },
       orderBy(campo, dir) { return refColecao(colecao, { ...q, ordens: q.ordens.concat([[campo, dir || 'asc']]) }); },
       limit(n) { return refColecao(colecao, { ...q, limite: n }); },
+      // só as abertas e as de "data" para cá
+      desde(data) { return refColecao(colecao, { ...q, desde: data }); },
+      // o que ficou de fora do desde(): direto do banco, sem guardar na memória
+      async antigas(data, f = {}) {
+        const linhas = await lerPaginas((c) => {
+          let r = c.eq('colecao', colecao).lt('dados->>data', data).neq('dados->>data', '').or('dados->>status.is.null,dados->>status.not.in.' + ABERTAS);
+          if (f.de) r = r.gte('dados->>data', f.de);
+          if (f.pid) r = r.eq('dados->>produtorId', f.pid);
+          return r;
+        });
+        return linhas.map((l) => ({ ...l.dados, id: idDe(l.path) }));
+      },
       async get() { await carregarColecao(colecao); return montarConsulta(colecao, q); },
       onSnapshot(fn, fnErro) {
         ligarTempoReal();
@@ -567,7 +604,7 @@
         assinaturas.add(s);
         const c = cacheDe(colecao);
         if (c.carregado) setTimeout(() => { if (assinaturas.has(s)) fn(montarConsulta(colecao, q)); }, 0);
-        carregarColecao(colecao).catch((e) => { if (assinaturas.has(s)) { assinaturas.delete(s); if (fnErro) fnErro(e); } });
+        (q.desde ? carregarJanela(colecao, q.desde) : carregarColecao(colecao)).catch((e) => { if (assinaturas.has(s)) { assinaturas.delete(s); if (fnErro) fnErro(e); } });
         return () => assinaturas.delete(s);
       },
     };

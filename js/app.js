@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.29.2';
+  const APP_VERSAO = '2026.11.29.3';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -266,6 +266,8 @@
     // voltar para a ficha (de uma venda, da calculadora…) reabre a aba em que a pessoa estava
     if (name === 'produtor' && currentProdutorId) ativarAbaFicha(abaFicha);
     if (name === 'setor') renderSetor();
+    if (!['ordens', 'painel', 'produtor'].includes(name)) soltarAntigas();
+    if ((name === 'produtores' || lado === 'produtores') && produtoresSujos) renderProdutoresList();
     if (name === 'ordens') renderOrdens();
     if (name === 'preventivas') renderPreventivas();
     if (name === 'home') renderHomeManut();
@@ -445,15 +447,31 @@
       // no iPhone o IndexedDB pode travar ao abrir: não segura o app (o que for lançado vai para o localStorage e é juntado depois)
       guardaDb = await comPrazo(abrirGuardaDb(), 6000);
       await copiarParaGuarda();
-      const [chaves, valores] = await Promise.all([
-        guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').getAllKeys()),
-        guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').getAll())]);
-      chaves.forEach((k, i) => { if (String(k).startsWith(ESPELHO_PREFIXO) && !espelhoMem.has(k)) espelhoMem.set(k, valores[i]); });
+      const chaves = (await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').getAllKeys())).filter(k => String(k).startsWith(ESPELHO_PREFIXO) && !espelhoMem.has(k));
+      chaves.forEach(k => espelhoPend.add(k));
       guardaOk = true;
-    } catch (e) { guardaOk = false; }
+      // agora só o que o Início usa; o resto vem quando alguém precisar (garantirEspelho) ou depois que a tela aparecer
+      await lerEspelhosPend(chaves.filter(k => { const c = k.slice(ESPELHO_PREFIXO.length); return !c.includes('/') && !c.startsWith(ANTIGAS_PRE) && (MODO_TV || !ESPELHO_DEPOIS.includes(c)); }));
+    } catch (e) { guardaOk = false; espelhoPend.clear(); }
+  }
+  const ANTIGAS_PRE = 'antigas_';   // OS com mais de 90 dias: uma lista por mês, mais o resumo (veja "OS antigas")
+  const ESPELHO_DEPOIS = ['vendas', 'orcamentos', 'calculos', 'empresas', 'pecas', 'tabelas-preco'];
+  const espelhoPend = new Set();    // o que está guardado no aparelho e ainda não foi lido para a memória
+  async function lerEspelhosPend(ks) {
+    const l = ks.filter(k => espelhoPend.has(k));
+    if (!l.length) return;
+    const reqs = [];
+    await guardaTx('espelho', 'readonly', tx => { reqs.length = 0; l.forEach(k => reqs.push(tx.objectStore('espelho').get(k))); });
+    l.forEach((k, i) => { if (espelhoPend.delete(k) && !espelhoMem.has(k) && reqs[i].result !== undefined) espelhoMem.set(k, reqs[i].result); });
+  }
+  // null = já está na memória; senão, uma promessa que termina quando estiver
+  function garantirEspelho(colecao) {
+    const k = ESPELHO_PREFIXO + colecao;
+    return espelhoPend.has(k) ? lerEspelhosPend([k]).catch(() => { espelhoPend.delete(k); }) : null;
   }
   function lerEspelho(k, padrao) { return espelhoMem.has(k) ? espelhoMem.get(k) : lerLS(k, padrao); }
   function gravarEspelho(k, v) {
+    espelhoPend.delete(k);
     espelhoMem.set(k, v);
     if (!guardaOk) { gravarLS(k, v); return; }
     espelhoSujo.set(k, v);
@@ -470,6 +488,7 @@
   async function apagarDaGuarda(reEspelho, chaveFila) {
     [...espelhoMem.keys()].forEach(k => { if (reEspelho.test(k)) espelhoMem.delete(k); });
     [...espelhoSujo.keys()].forEach(k => { if (reEspelho.test(k)) espelhoSujo.delete(k); });
+    [...espelhoPend].forEach(k => { if (reEspelho.test(k)) espelhoPend.delete(k); });
     if (!guardaOk) return;
     try {
       const ks = await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').getAllKeys());
@@ -665,7 +684,7 @@
       opEmEnvio = null;
       if (falhou) break;
       fila = fila.filter(o => o.id !== op.id);
-      if (resultado.enviado) recentes.push({ ...op, ate: Date.now() + 6000 });
+      if (resultado.enviado) { recentes.push({ ...op, ate: Date.now() + 6000 }); if (op.tipo === 'delete') antigasAoApagar(op.caminho); }
       salvarFila();
       resolverOp(op.id, resultado);
       if (resultado.recusado) reentregar(colecaoDe(op.caminho));
@@ -731,6 +750,7 @@
   }
   function espelhar(colecao) { gravarEspelho(ESPELHO_PREFIXO + colecao, brutos[colecao] || []); }
   function brutosDe(colecao) {
+    if (!brutos[colecao] && espelhoPend.has(ESPELHO_PREFIXO + colecao)) return [];   // ainda vai ser lido do aparelho
     if (!brutos[colecao]) { const e = lerEspelho(ESPELHO_PREFIXO + colecao, []); brutos[colecao] = Array.isArray(e) ? e : []; }
     return brutos[colecao];
   }
@@ -743,15 +763,20 @@
 
   // Assina uma coleção: entrega já o que há neste aparelho e depois cada mudança do banco.
   // aoReceber(lista, confiavel): confiavel = a lista já veio do banco (ou não há banco nesta visita).
-  function assinar(colecao, aoReceber, ordenar) {
+  // op.desde: só os registros dessa data para cá (o banco manda menos); op.filtrar(docs, completo): o que fica na memória
+  function assinar(colecao, aoReceber, ordenar, op = {}) {
     let vivo = true, desligar = null, timer = null, recebeu = false;
     const entregar = () => { if (vivo) aoReceber(listaAtual(colecao, ordenar), recebeu || !dbRef); };
     (entregadores[colecao] = entregadores[colecao] || []).push(entregar);
     const ligar = () => {
       if (!vivo || !dbRef) return;
       try {
-        desligar = dbRef.collection(colecao).onSnapshot(snap => {
-          brutos[colecao] = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+        let ref = dbRef.collection(colecao);
+        const parcial = !!(op.desde && ref.desde);
+        if (parcial) ref = ref.desde(op.desde);
+        desligar = ref.onSnapshot(snap => {
+          const docs = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+          brutos[colecao] = op.filtrar ? op.filtrar(docs, !parcial) : docs;
           if (!recebeu) { recebeu = true; doBanco[colecao] = (doBanco[colecao] || 0) + 1; }
           espelhar(colecao);
           entregar();
@@ -765,7 +790,8 @@
         });
       } catch (e) {}
     };
-    entregar();
+    const lendo = garantirEspelho(colecao);
+    if (lendo) lendo.then(() => { if (!recebeu) entregar(); }); else entregar();
     ligar();
     return () => {
       vivo = false; clearTimeout(timer);
@@ -776,6 +802,7 @@
   }
   // Leitura única (listas que o app não acompanha ao vivo, como as médias de cada produtor)
   async function lerColecao(colecao) {
+    await garantirEspelho(colecao);
     if (dbRef && !doBanco[colecao]) {
       try {
         const snap = await comPrazo(dbRef.collection(colecao).get(), 12000);
@@ -852,11 +879,8 @@
   function iniciarDados() {
     if (dadosIniciados) return;
     dadosIniciados = true;
-    assinar('empresas', l => { brands = l; renderBrands(); }, (a, b) => (a.name || '').localeCompare(b.name || ''));
+    // primeiro o que o Início mostra; o resto depois que a tela aparecer (ligarVendas e ligarResto)
     assinar('produtores', l => { produtoresTodos = l; produtores = verArquivados ? l : l.filter(naoArquivado); renderProdutoresList(); renderResumoHome(); });
-    assinar('calculos', l => { calculos = l.filter(naoArquivado); renderHistorico(); }, (a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
-    assinar('vendas', l => { vendasTodas = l; vendas = escoparVendas(l); aoMudarVendas(); renderResumoHome(); }, (a, b) => (b.data || '').localeCompare(a.data || ''));
-    assinar('orcamentos', l => { orcamentosTodos = l; aoMudarOrcamentos(); });
     assinar('anotacoes', l => { anotacoesTodas = l; renderListaAnotacoes(); });
     assinar('etiquetas', l => { etiquetas = l; aoMudarEtiquetas(); });
     assinar('config', l => aplicarConfig(l));
@@ -868,6 +892,31 @@
     iniciarRota();
     setTimeout(guardarTabelasNoAparelho, 4000);
     setTimeout(pontoDePartida, 3000);
+    // depois que o Início apareceu na tela, sem travar o toque
+    const depois = f => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 1500 }) : f()), 0);
+    requestAnimationFrame(() => depois(() => { ligarVendas(); depois(() => { ligarResto(); depois(iniciarAntigas); }); }));
+    setTimeout(() => { ligarVendas(); ligarResto(); iniciarAntigas(); }, 2500);   // o app pode ter aberto no fundo (sem desenhar)
+  }
+  var vendasLigadas = false, vendasOk = false, restoLigado = false;
+  const esperandoVendas = [];
+  function ligarVendas() {
+    if (vendasLigadas) return;
+    vendasLigadas = true;
+    assinar('vendas', l => {
+      vendasTodas = l; vendas = escoparVendas(l);
+      if (!vendasOk) { vendasOk = true; esperandoVendas.splice(0).forEach(f => f()); }
+      aoMudarVendas(); renderResumoHome();
+    }, (a, b) => (b.data || '').localeCompare(a.data || ''));
+    assinar('orcamentos', l => { orcamentosTodos = l; aoMudarOrcamentos(); });
+  }
+  // o que precisa da lista de vendas (para não criar a mesma venda duas vezes) espera ela chegar
+  function comVendas(f) { if (vendasOk) f(); else { esperandoVendas.push(f); ligarVendas(); } }
+  function ligarResto() {
+    if (restoLigado) return;
+    restoLigado = true;
+    assinar('empresas', l => { brands = l; renderBrands(); }, (a, b) => (a.name || '').localeCompare(b.name || ''));
+    assinar('calculos', l => { calculos = l.filter(naoArquivado); renderHistorico(); }, (a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
+    iniciarPecas();
   }
 
   // ================= configurações compartilhadas =================
@@ -1599,7 +1648,20 @@
     dl('lista-linhas', [...new Set(produtores.map(p => (p.linha || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)));
   }
 
+  var produtoresSujos = true;
   function renderProdutoresList() {
+    if ($('view-produtores').hidden) produtoresSujos = true;   // a lista é refeita quando a tela abrir
+    else { produtoresSujos = false; pintarListaProdutores(); }
+    aoMudarRota();
+    renderPainelRevisoes();
+    // dados de produtor mudaram (aqui ou em outro aparelho): atualiza as telas de leite abertas
+    if (!$('view-leite').hidden) calcularLeite();
+    if (!$('view-medias').hidden) renderMediasTabela();
+    if (currentProdutorId) { renderProdutorLeite(); renderProdutorContato(); renderProdutorCompras(); }
+    if (!$('view-vendas').hidden) renderResumoVendas();
+    aoMudarProdutoresPmls();
+  }
+  function pintarListaProdutores() {
     const container = $('produtor-list');
     container.innerHTML = '';
     atualizarOpcoesLocal();
@@ -1661,14 +1723,6 @@
       container.appendChild(card);
     });
     marcarAbertoNaLista();
-    aoMudarRota();
-    renderPainelRevisoes();
-    // dados de produtor mudaram (aqui ou em outro aparelho): atualiza as telas de leite abertas
-    if (!$('view-leite').hidden) calcularLeite();
-    if (!$('view-medias').hidden) renderMediasTabela();
-    if (currentProdutorId) { renderProdutorLeite(); renderProdutorContato(); renderProdutorCompras(); }
-    if (!$('view-vendas').hidden) renderResumoVendas();
-    aoMudarProdutoresPmls();
   }
   $('produtor-busca').addEventListener('input', renderProdutoresList);
   $('filtro-cidade').addEventListener('change', () => { $('filtro-linha').value = ''; renderProdutoresList(); });
@@ -3453,6 +3507,7 @@
     return card;
   }
   function atualizarTotaisForm() {
+    pintarKitAviso('venda-kit-aviso', formItens);
     const tot = totaisDosItens(formItens);
     const pct = parseMoney($('venda-comissao-pct').value);
     $('vf-total').textContent = fmt(tot.venda);
@@ -4086,10 +4141,10 @@
     const vendido = doMes.reduce((s, v) => s + (Number(v.valorTotal) || 0), 0);
     const aReceber = doMes.reduce((s, v) => s + (v.comissaoRecebida ? 0 : (Number(v.comissaoValor) || 0)), 0);
     const pendentes = doMes.filter(v => !v.comissaoRecebida && Number(v.comissaoValor) > 0).length;
-    $('rh-vendido-valor').textContent = fmt(vendido);
-    $('rh-vendido-sub').textContent = doMes.length ? doMes.length + (doMes.length === 1 ? ' venda' : ' vendas') : 'nenhuma venda';
-    $('rh-comissao-valor').textContent = fmt(aReceber);
-    $('rh-comissao-sub').textContent = pendentes
+    $('rh-vendido-valor').textContent = vendasOk ? fmt(vendido) : '…';
+    $('rh-vendido-sub').textContent = !vendasOk ? 'carregando' : doMes.length ? doMes.length + (doMes.length === 1 ? ' venda' : ' vendas') : 'nenhuma venda';
+    $('rh-comissao-valor').textContent = vendasOk ? fmt(aReceber) : '…';
+    $('rh-comissao-sub').textContent = !vendasOk ? 'carregando' : pendentes
       ? 'de ' + pendentes + (pendentes === 1 ? ' venda do mês' : ' vendas do mês')
       : 'nada pendente no mês';
 
@@ -5159,6 +5214,7 @@
   }
 
   function renderFotosForm() {
+    if (fotoCtx === FOTO_CTX_VISITA && !$('modal-visita').hidden) { pintarAusente(); pintarDobrasOS(); }
     const box = $(fotoCtx.box);
     box.innerHTML = '';
     fotosForm.forEach((f, i) => {
@@ -6915,6 +6971,25 @@
       showView('entrada');
     }
     renderEntrada();
+    entrarSozinho();
+  }
+  // Quem já entrou neste aparelho abre direto, na última atividade (a troca fica na barra do topo). A tela de escolha só
+  // aparece no primeiro acesso. Pelo QR ou por um aviso não aparece nem no primeiro: vai direto para o equipamento ou a OS.
+  var linkAoAbrir = false, entrouSozinho = false;
+  const DEMO_COMO_KEY = 'auriverde_demo_como';   // demonstração: o último "Entrar como" deste aparelho
+  function entrarSozinho() {
+    if (entrouSozinho || acesso.estado !== 'ativo' || document.body.dataset.view !== 'entrada') return;
+    if (DEMO_ATIVO && adminReal()) {
+      const c = lerLS(DEMO_COMO_KEY, null) || (linkAoAbrir ? 'admin' : null);
+      if (!demoComoInfo(c) || c === 'tela' || c === 'produtor') return;
+      entrouSozinho = true;
+      integEntrarComo(c);
+      return;
+    }
+    if (!linkAoAbrir && !lerLS(chaveEntrou(), null)) return;
+    entrouSozinho = true;
+    apModo = 'tecnico';
+    entrarNoApp();
   }
   // Aparelho do usuário da tela: o index.html passa a abrir direto no ./?tv. Na primeira vez, apaga as cópias
   // que outra pessoa deixou neste navegador (são só cópias do banco; a fila de envio dela não é tocada).
@@ -6952,6 +7027,11 @@
     gravar('set', 'usuarios/' + viewerId, { ...meu, papel: 'admin', situacao: 'ativo', dono: true, permissoes: { ...TUDO }, criadoEm: (meu && meu.criadoEm) || Date.now() });
   }
 
+  // sair da conta: antes ficava só na tela de entrada, que quase não aparece mais
+  $('mais-sair').addEventListener('click', async () => {
+    const n = itensNaFila();
+    if (await confirmar((n ? plural(n, 'item ainda não foi enviado', 'itens ainda não foram enviados') + ' e fica neste aparelho até alguém entrar com esta conta. ' : '') + 'Sair da conta neste aparelho?', 'Sair')) document.getElementById('av-sair').click();
+  });
   // ---- registro de atividades (últimas ações importantes) ----
   // Cada pessoa grava só na sua parte (atividades/<id da conta>/itens), e só o Administrador lê todas.
   function registrarAtividade(acao, tipo, alvoId, alvoNome, detalhe) {
@@ -7068,7 +7148,7 @@
     apAtiv = null;
     clearTimeout(timerEntrada);
     if (acesso.estado !== 'ativo') return;
-    entrouNestaSessao = true;
+    entrouNestaSessao = entrouSozinho = true;
     gravarLS(chaveEntrou(), Date.now());
     if (viewerId) gravar('set', 'acessos/' + viewerId, { em: Date.now() });
     if (apModo === 'produtor') { apAbrirLoginProdutor(); return; }
@@ -7947,6 +8027,7 @@
     const n = itensNaFila();
     $('sobre-fila').textContent = n ? plural(n, 'item esperando envio', 'itens esperando envio') : 'Tudo enviado';
     $('sobre-fila').classList.toggle('alerta', n > 0);
+    $('mais-sair').hidden = !document.getElementById('av-sair');   // só com login (Supabase)
     let e = null, fixo = null;
     try { e = await navigator.storage.estimate(); } catch (x) {}
     try { fixo = await navigator.storage.persisted(); } catch (x) {}
@@ -9959,6 +10040,9 @@
   function dataRefOS(o) { const st = statusOS(o); return (st === 'agendada' || st === 'andamento') && o.agendadaPara ? o.agendadaPara : (o.data || ''); }
   function osAtrasada(o) { const st = statusOS(o); return (st === 'agendada' || st === 'andamento') && !!o.agendadaPara && o.agendadaPara < todayISO(); }
   function minutosDe(h) { const m = /^(\d{1,2}):(\d{2})/.exec(h || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
+  // atrasada há mais de 30 dias: sai da lista principal e vai para "Esquecidas" (nada é apagado nem muda no banco)
+  const ESQUECIDA_DIAS = 30;
+  function osEsquecida(o) { return osAtrasada(o) && o.agendadaPara < addDaysISO(todayISO(), -ESQUECIDA_DIAS); }
   function duracaoMin(ini, fim) {
     const a = minutosDe(ini), b = minutosDe(fim);
     if (a == null || b == null) return null;
@@ -10004,12 +10088,170 @@
   const chaveIndice = o => JSON.stringify([Number(o.numero) || 0, statusOS(o), tipoOS(o), o.data || '', o.agendadaPara || '', o.agendadaPeriodo || '', o.agendadaHora || '', o.tecnicoId || '', Number(o.total) || 0,
     !!o.arquivado, o.atualizadoEm || 0, o.categoria || '', (o.equipamentos || []).join(','), o.produtorNome || '', o.atividade || '']);
   function iniciarOrdens() {
+    osCorte = addDaysISO(todayISO(), -JANELA_OS_DIAS);
+    // o que saiu da janela desde a última vez vai para o arquivo do aparelho
+    const guardadas = brutosDe('ordens'), velhas = guardadas.filter(o => !osNaJanela(o));
+    if (velhas.length) { brutos.ordens = guardadas.filter(osNaJanela); velhas.forEach(guardarAntiga); arquivarAntigas(velhas); espelhar('ordens'); }
     assinar('ordens', (l, confiavel) => {
-      ordensIndice = l;
-      if (confiavel) ordensConfiavel = true;
+      ordensIndice = comAntigas(l);
+      if (confiavel && antigasProntas) ordensConfiavel = true;
       agendarRenderOS();
-      if (confiavel && dbRef) { tentarMigracao(); setTimeout(conferirNumeracao, 800); }
+      if (ordensConfiavel && confiavel && dbRef) { tentarMigracao(); setTimeout(conferirNumeracao, 800); }
+    }, null, { desde: osCorte, filtrar: separarAntigas });
+  }
+
+  // ---------- OS antigas (fechadas há mais de 90 dias) ----------
+  // Na memória ficam inteiras só as abertas e as dos últimos 90 dias. Das antigas fica um resumo de uma linha (número, data,
+  // produtor, peças trocadas), porque a numeração, o plano preventivo e os vínculos com as vendas precisam delas.
+  // O conteúdo inteiro vem quando alguém abre (montarAntigas) e sai da memória quando a pessoa sai da tela.
+  // No aparelho elas ficam no arquivo (antigas_ordens_<mês>), para funcionar sem internet; ele é refeito uma vez por dia.
+  const JANELA_OS_DIAS = 90, ARQUIVO_VALE_MS = 20 * 3600000;
+  var osCorte = '', antigasProntas = false, antigasTentou = false, antigasIniciou = false, antigasDe = null, filaArquivo = Promise.resolve();
+  var antigas = new Map();   // id → resumo (_res) ou a OS inteira, enquanto estiver montada
+  const osNaJanela = o => osAtiva(o) || !o.data || o.data >= osCorte;
+  const CAMPOS_RESUMO_OS = ['id', 'numero', 'produtorId', 'produtorNome', 'produtorLocal', 'status', 'tipo', 'categoria', 'atividade', 'data', 'agendadaPara', 'agendadaPeriodo', 'agendadaHora', 'concluidaEm', 'criadoEm', 'criadoPor',
+    'atualizadoEm', 'tecnicoId', 'arquivado', 'equipamentos', 'componentesTrocados', 'itensRevisados', 'teste', 'total', 'vendaId', 'vendaRemovida', 'encaminhamentoId', 'retornoDe', 'temAssinatura', 'fotosN'];
+  function resumirOS(o) {
+    const r = { _res: true };
+    CAMPOS_RESUMO_OS.forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
+    return r;
+  }
+  function guardarAntiga(o) { const a = antigas.get(o.id); antigas.set(o.id, antigasDe && o.data >= antigasDe || (a && !a._res) ? o : resumirOS(o)); }
+  // o que veio do banco: devolve só o que fica na memória. completo = veio tudo (banco do próprio aparelho), não só a janela
+  function separarAntigas(docs, completo) {
+    const jan = [], vel = [];
+    docs.forEach(d => (osNaJanela(d) ? jan : vel).push(d));
+    jan.forEach(d => antigas.delete(d.id));
+    if (completo) {
+      const ids = new Set(vel.map(d => d.id));
+      [...antigas.keys()].forEach(k => { if (!ids.has(k)) antigas.delete(k); });
+      antigasProntas = antigasTentou = true;
+    } else if (vel.length) arquivarAntigas(vel);
+    vel.forEach(guardarAntiga);
+    return jan;
+  }
+  // a lista que o app usa: a janela + as antigas, com o que está na fila por cima
+  function comAntigas(l) {
+    if (!antigas.size) return l;
+    const ids = new Set(l.map(o => o.id)), ops = opsDaColecao('ordens'), out = l.slice();
+    antigas.forEach((o, id) => {
+      if (ids.has(id)) return;
+      let d = o;
+      for (const op of ops) {
+        if (idDe(op.caminho) !== id) continue;
+        if (op.tipo === 'delete') { d = null; break; }
+        if (op.tipo === 'update') d = mesclar(clonar(d), op.dados);
+      }
+      if (d) out.push(d);
     });
+    return out;
+  }
+  const chaveAntigas = c => ESPELHO_PREFIXO + ANTIGAS_PRE + c;
+  const mesDaOS = o => String(o.data || '').slice(0, 7);
+  function porMes(l) { const m = new Map(); l.forEach(o => { const k = mesDaOS(o); if (!m.has(k)) m.set(k, []); m.get(k).push(o); }); return m; }
+  const resumos = () => [...antigas.values()].map(resumirOS);
+  // junta no arquivo do aparelho (uma gravação por vez)
+  function arquivarAntigas(l) {
+    if (!guardaOk) return;
+    filaArquivo = filaArquivo.then(async () => {
+      for (const [mes, novas] of porMes(l)) {
+        const k = chaveAntigas('ordens_' + mes), ids = new Set(novas.map(o => o.id));
+        const tem = (await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').get(k))) || [];
+        await guardaTx('espelho', 'readwrite', tx => { tx.objectStore('espelho').put(tem.filter(o => !ids.has(o.id)).concat(novas), k); });
+      }
+      const r = resumos();
+      await guardaTx('espelho', 'readwrite', tx => { tx.objectStore('espelho').put(r, chaveAntigas('resumo')); });
+    }).catch(() => {});
+  }
+  function antigasAoApagar(caminho) {
+    if (colecaoDe(caminho) !== 'ordens') return;
+    const id = idDe(caminho), o = antigas.get(id);
+    if (!o) return;
+    antigas.delete(id);
+    if (!guardaOk) return;
+    filaArquivo = filaArquivo.then(async () => {
+      const k = chaveAntigas('ordens_' + mesDaOS(o)), tem = (await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').get(k))) || [], r = resumos();
+      await guardaTx('espelho', 'readwrite', tx => { tx.objectStore('espelho').put(tem.filter(x => x.id !== id), k); tx.objectStore('espelho').put(r, chaveAntigas('resumo')); });
+    }).catch(() => {});
+  }
+  // depois que o Início apareceu: lê o resumo guardado e, uma vez por dia, refaz o arquivo com o banco
+  async function iniciarAntigas() {
+    if (antigasIniciou || MODO_TV || !osCorte) return;
+    antigasIniciou = true;
+    if (antigasProntas) { reentregar('ordens'); return; }
+    let info = null;
+    if (guardaOk) {
+      try {
+        info = await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').get(chaveAntigas('info')));
+        const l = (await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').get(chaveAntigas('resumo')))) || [];
+        const naJanela = new Set(brutosDe('ordens').map(o => o.id));
+        l.forEach(o => { if (!antigas.has(o.id) && !naJanela.has(o.id) && !osNaJanela(o)) antigas.set(o.id, o); });
+      } catch (e) {}
+    }
+    if (info) antigasProntas = antigasTentou = true;
+    if (antigas.size || info) { antigasTentou = true; reentregar('ordens'); }
+    if (!info || Date.now() - (info.em || 0) > ARQUIVO_VALE_MS) setTimeout(refazerArquivo, info ? 6000 : 200);
+  }
+  async function refazerArquivo() {
+    const ref = dbRef && dbRef.collection('ordens');
+    if (!ref || !ref.antigas) { antigasTentou = true; if (!ref || antigasProntas) agendarRenderOS(); return; }
+    let docs = null;
+    try { docs = await comPrazo(ref.antigas(osCorte), 60000); } catch (e) {}
+    antigasTentou = true;
+    if (!docs) { agendarRenderOS(); setTimeout(refazerArquivo, 60000); return; }
+    const ids = new Set(docs.map(o => o.id)), naJanela = new Set(brutosDe('ordens').map(o => o.id));
+    [...antigas.keys()].forEach(k => { if (!ids.has(k)) antigas.delete(k); });
+    docs.forEach(o => { if (!naJanela.has(o.id)) guardarAntiga(o); });
+    antigasProntas = true;
+    reentregar('ordens');
+    if (!guardaOk) return;
+    filaArquivo = filaArquivo.then(async () => {
+      const meses = porMes(docs), r = resumos(), pre = chaveAntigas('ordens_');
+      await guardaTx('espelho', 'readwrite', tx => {
+        const loja = tx.objectStore('espelho');
+        loja.delete(IDBKeyRange.bound(pre, pre + '\uffff'));
+        meses.forEach((l, m) => loja.put(l, pre + m));
+        loja.put(r, chaveAntigas('resumo'));
+        loja.put({ em: Date.now(), corte: osCorte }, chaveAntigas('info'));
+      });
+    }).catch(() => {});
+  }
+  // põe na memória as OS inteiras de uma data para cá (do banco; sem internet, do arquivo do aparelho). Devolve true se conseguiu.
+  async function montarAntigas(de) {
+    if (MODO_TV || !de || de >= osCorte || (antigasDe && antigasDe <= de)) return true;
+    let docs = null;
+    const ref = dbRef && dbRef.collection('ordens');
+    if (ref) {
+      try {
+        if (ref.antigas) { if (navigator.onLine !== false) docs = await comPrazo(ref.antigas(osCorte, { de }), 20000); }
+        else docs = (await comPrazo(ref.get(), 20000)).docs.map(d => ({ ...d.data(), id: d.id })).filter(o => !osNaJanela(o) && o.data >= de);
+      } catch (e) {}
+    }
+    if (!docs && guardaOk) {
+      try {
+        const pre = chaveAntigas('ordens_');
+        const meses = await guardaTx('espelho', 'readonly', tx => tx.objectStore('espelho').getAll(IDBKeyRange.bound(pre + de.slice(0, 7), pre + '\uffff')));
+        docs = [].concat(...meses).filter(o => o.data >= de);
+      } catch (e) {}
+    }
+    if (!docs) return false;
+    antigasDe = de;
+    const naJanela = new Set(brutosDe('ordens').map(o => o.id));
+    docs.forEach(o => { if (!naJanela.has(o.id) && !osNaJanela(o)) antigas.set(o.id, o); });
+    reentregar('ordens');
+    return true;
+  }
+  // saiu da tela que mostrava as antigas: volta a ficar só o resumo
+  function soltarAntigas() {
+    if (!antigasDe) return;
+    antigasDe = null;
+    antigas.forEach((o, id) => { if (!o._res) antigas.set(id, resumirOS(o)); });
+    reentregar('ordens');
+  }
+  // a data mais antiga que ainda não está inteira na memória ('' = já está tudo)
+  function antigaMaisVelha() { let d = ''; antigas.forEach(o => { if (o._res && o.data && (!d || o.data < d)) d = o.data; }); return d; }
+  const antigasNoResumo = () => { let n = 0; antigas.forEach(o => { if (o._res && !o.arquivado) n++; }); return n; };
+  function iniciarPecas() {
     assinar('pecas', l => {
       pecasCatalogo = l.filter(naoArquivado).sort((a, b) => (a.descricao || '').localeCompare(b.descricao || ''));
       if (!$('view-admin').hidden) renderPecasAdmin();
@@ -10028,7 +10270,7 @@
     renderHomeManut();
     if (ordensConfiavel && !migracaoFeita) tentarMigracao();
     const pm = painelManut();
-    const n = podeVer('visitas') ? pm.atrasadas.length + pm.chamados.length : 0;
+    const n = podeVer('visitas') ? pm.atrasadas.length + pm.hoje.length : 0;   // só o de hoje e o atrasado até 30 dias
     const b = $('tab-os-n');
     b.textContent = n > 99 ? '99+' : String(n);
     b.hidden = !n;
@@ -11040,7 +11282,27 @@
     if (escolher && l.some(e => e.id === escolher)) c.eid = escolher;
     else if (!c.eid && l.length === 1) c.eid = l[0].id;
     box.innerHTML = '';
-    if (!l.length) { const v = document.createElement('div'); v.className = 'leite-ficha-sub'; v.textContent = 'Nenhum equipamento cadastrado neste produtor.'; box.appendChild(v); }
+    if (!l.length) {
+      const v = document.createElement('div'); v.className = 'leite-ficha-sub'; v.textContent = 'Nenhum equipamento cadastrado. Toque no tipo: ele é criado e já fica com a etiqueta. Marca e modelo ficam para depois.'; box.appendChild(v);
+      const g = document.createElement('div'), acts = atividadesDoProdutor(produtorPorId(pid)); g.className = 'etq-tipos';
+      Object.keys(EQ_TIPOS).filter(k => k !== 'outro' && tipoEquipNaAtividade(k, acts)).forEach(k => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'etq-tipo'; b.dataset.tipo = k; b.textContent = EQ_TIPOS[k].nome;
+        b.addEventListener('click', () => {
+          if (etqCtx !== c || c.pid !== pid || c.criando) return;
+          c.criando = true;   // um toque só
+          g.querySelectorAll('button').forEach(x => { x.disabled = true; });
+          const eid = novoId(), dados = { tipo: k, atividade: atividadeDoEquip(k, pid), extras: {}, marca: '', modelo: '', serie: '', instalacao: '', garantiaAte: '', situacao: 'funcionando', foto: null, obs: '', criadoPor: viewerId || null, criadoEm: Date.now() };
+          gravar('set', 'produtores/' + pid + '/equipamentos/' + eid, dados);
+          registrarAtividade('criou', 'equipamento', eid, nomeProdutorPid(pid) + ' · ' + nomeEquip(dados));
+          c.eid = eid;
+          $('etq-ligar').disabled = false;
+          $('etq-ligar').click();
+        });
+        g.appendChild(b);
+      });
+      box.appendChild(g);
+    }
     l.forEach(e => {
       const b = document.createElement('button'), tem = etqDoEquip(e.id);
       b.type = 'button';
@@ -11124,6 +11386,7 @@
     if (!e) return;
     $('modal-equip-ver').hidden = true;
     openVisitaModal(null, { status: 'andamento', tipo: 'preventiva', categoria: 'ordenha', agendadaPara: todayISO(), equipamentoId: e.id, motivo: 'Revisão da ordenhadeira' });
+    abrirDobraOS('checklist');
     $('visita-itens-field').scrollIntoView({ block: 'start' });
   });
   function mostrarRevisaoFeita(data, proxima, depois) {
@@ -11345,6 +11608,9 @@
     $('visita-concluir').className = $('visita-enviar').hidden ? 'btn-primary' : 'btn-secondary';
     $('visita-save').className = podeConcluir ? 'btn-secondary' : 'btn-primary';
     pintarFrasesOS();
+    pintarAusente();
+    pintarRepetida();
+    pintarDobrasOS();
     if (exec) calcularKm();
     renderVisitaCatToggle();
     renderProximaPreview();
@@ -11463,6 +11729,8 @@
     return { totalPecas, maoDeObra, total: r2(totalPecas + maoDeObra) };
   }
   function pintarTotaisOS() {
+    if (!$('modal-visita').hidden) setTimeout(() => { pintarRepetida(); pintarDobrasOS(); }, 0);
+    pintarKitAviso('os-kit-aviso', osPecas);
     const t = totaisOS();
     const box = $('os-totais');
     box.innerHTML = '';
@@ -11664,8 +11932,19 @@
     showView('painel');
     renderPainel();
   }
+  var pnBuscando = false, pnFalhou = '';
   function renderPainel() {
     if (document.body.dataset.view !== 'painel') return;
+    // período com OS de mais de 90 dias: traz do arquivo antes de mostrar os números (12 meses para o gráfico por mês)
+    const desde = [periodoPainel().ini, mesesAtras(todayISO().slice(0, 7), 11) + '-01'].sort()[0];
+    if (antigas.size && !(antigasDe && antigasDe <= desde) && pnFalhou !== desde) {
+      $('pn-sub').textContent = 'Buscando as OS antigas…';
+      if (!pnBuscando) {
+        pnBuscando = true;
+        montarAntigas(desde).then(ok => { pnBuscando = false; if (!ok) { pnFalhou = desde; avisar('Sem internet agora: os números do painel só têm as OS dos últimos 90 dias.'); } renderPainel(); });
+      }
+      return;
+    }
     $('pn-per').querySelectorAll('.flt-chip').forEach(b => { const on = b.dataset.p === pnPer; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     $('pn-datas').hidden = pnPer !== 'datas';
     $('pn-dica').hidden = true;
@@ -12086,26 +12365,30 @@
       ? ['titulo', 'texto', 'link'].map(k => String(q.get(k) || '').trim()).filter(Boolean) : null;
     const eq = lerLinkEquip(location.href);   // etiqueta QR de um equipamento: só abre depois de entrar
     const etq = lerLinkEtiqueta(location.href);   // adesivo de revisão (./?q=AV0037)
+    linkAoAbrir = !MODO_TV && !!(etq || tela || compartilhado || eq);
     if (etq && !MODO_TV) {
       // o endereço fica até entrar: se a página recarregar antes do login, a etiqueta não se perde
       const abrir = () => {
         if (acesso.estado === 'ativo' && document.body.dataset.view === 'home') {
           try { history.replaceState(history.state, '', location.pathname); } catch (e) {}
-          setTimeout(() => abrirEtiqueta(etq), 300);
-        } else setTimeout(abrir, 500);
+          setTimeout(() => abrirEtiqueta(etq), 60);
+        } else setTimeout(abrir, 150);
       };
-      setTimeout(abrir, 800);
+      setTimeout(abrir, 150);
       return;
     }
     if (!tela && !compartilhado && !eq) return;
     try { history.replaceState(history.state, '', location.pathname); } catch (e) {}
     let n = 0;
     // espera o app terminar de entrar (login e escolha de setor) e chegar no Início
-    const tentar = () => {
-      if (acesso.estado === 'ativo' && document.body.dataset.view === 'home') { setTimeout(() => (eq ? abrirEquipPeloQr(eq.pid, eq.eid) : compartilhado ? receberCompartilhado(compartilhado) : avAbrirTela(tela)), 300); return; }
-      if (++n < (eq ? 1200 : 120)) setTimeout(tentar, 500);
+    const tentar = async () => {
+      if (acesso.estado === 'ativo' && document.body.dataset.view === 'home') {
+        // aparelho novo: espera a lista de produtores chegar
+        if (eq || /^(os|chamado):/.test(tela || '')) for (let i = 0; i < 80 && !produtores.length && !doBanco.produtores; i++) await new Promise(r => setTimeout(r, 100));
+        setTimeout(() => (eq ? abrirEquipPeloQr(eq.pid, eq.eid) : compartilhado ? receberCompartilhado(compartilhado) : avAbrirTela(tela)), 60); return; }
+      if (++n < (eq ? 4000 : 400)) setTimeout(tentar, 150);
     };
-    setTimeout(tentar, 800);
+    setTimeout(tentar, 150);
   })();
 
   // =====================================================================
@@ -12636,6 +12919,104 @@
   });
 
   // opts: { status, tipo, categoria, equipamentoId, motivo, urgencia, agendadaPara }
+  // ---------- OS em andamento no celular: só o que falta preencher fica aberto ----------
+  const MQ_CURTA = window.matchMedia('(max-width: 599px)');
+  const semCentavos = v => fmt(v).replace(/,00$/, '');
+  // [chave, bloco, nome, resumo entre parênteses, resumo ao lado, começa fechado?]
+  const OS_DOBRAS = [
+    ['geral', 'os-sec-geral', 'Situação', null, () => [OS_STATUS[osStatus], OS_TIPOS[osTipo], CAT_LABEL[novaVisitaCategoria]].filter(Boolean).join(' · '), () => true],
+    ['chamado', 'os-sec-chamado', 'Motivo', null, () => $('os-motivo').value.trim() || 'sem motivo', () => true],
+    ['defeito', 'os-defeito-field', 'Defeito encontrado', null, () => $('os-defeito').value.trim() || 'opcional', () => true],
+    ['servico', 'os-servico-field', 'Serviço feito', null, () => $('visita-desc').value.trim(), () => !!$('visita-desc').value.trim()],
+    ['frases', 'os-frases-bloco', 'Kit / frases', null, () => '', () => true],
+    ['equip', 'os-equip-field', 'Equipamentos', () => osEquipSel.length ? String(osEquipSel.length) : '', () => '', () => true],
+    ['checklist', 'visita-itens-field', 'Checklist', () => { const n = Object.values(readRevisaoItens()).filter(Boolean).length; return n ? String(n) : ''; }, () => '', () => osTipo !== 'preventiva' || revisaoTemAlgo(readRevisaoItens())],
+    ['kpa', 'visita-kpa-field', 'Vácuo deixado', null, () => $('visita-kpa').value.trim() ? $('visita-kpa').value.trim() + ' kPa' : 'opcional', () => true],
+    ['resp', 'visita-resp-field', 'Responsável técnico', null, () => $('revisao-responsavel').value.trim(), () => !!$('revisao-responsavel').value.trim()],
+    ['prev', 'os-sec-prev', 'Componentes', () => osCompsSel.length ? String(osCompsSel.length) : '', () => '', () => true],
+    ['pecas', 'os-sec-pecas', 'Peças', () => { const n = osPecas.filter(p => (p.descricao || '').trim() || Number(p.valor) > 0).length, t = totaisOS().total; return n || t ? n + (t ? ' · ' + semCentavos(t) : '') : ''; },
+      () => $('os-kit-aviso').hidden ? '' : $('os-kit-aviso').textContent, () => true],
+    ['fotos', 'os-sec-fotos', 'Fotos', () => String(fotosForm.length), () => '', () => true],
+    ['assin', 'os-sec-assin', 'Assinatura', null, () => osAssinaturaAtual || osAssinDesenhou ? 'assinada' : $('os-ausente').checked ? 'produtor ausente' : 'falta', () => !!osAssinaturaAtual]
+  ];
+  var osDobra = null;   // chave → fechado (o que a pessoa abriu ou fechou nesta OS)
+  function pintarDobrasOS() {
+    const form = $('modal-visita').querySelector('.os-form'), curta = MQ_CURTA.matches && (osStatus === 'andamento' || osStatus === 'concluida');
+    form.classList.toggle('os-curta', curta);
+    $('os-frases-bloco').hidden = !curta;
+    // as frases e o Kit mudam de lugar só no celular
+    [['os-frases-defeito', 'os-fr-defeito', 'os-defeito-field'], ['os-frases-servico', 'os-fr-servico', 'os-servico-field']].forEach(([id, la, ca]) => { const d = $(curta ? la : ca); if ($(id).parentNode !== d) d.appendChild($(id)); });
+    const kitLa = curta ? $('os-fr-kit') : $('os-add-peca').parentNode;
+    if ($('os-add-kit').parentNode !== kitLa) kitLa.appendChild($('os-add-kit'));
+    if (!curta) return;
+    if (!osDobra) { osDobra = {}; OS_DOBRAS.forEach(d => { osDobra[d[0]] = d[5](); }); }
+    OS_DOBRAS.forEach(([k, id, nome, par, res]) => {
+      const el = $(id);
+      let b = el.querySelector(':scope > .dobra-tit');
+      if (!b) {
+        el.dataset.dobra = k;
+        b = document.createElement('button'); b.type = 'button'; b.className = 'dobra-tit';
+        const n = document.createElement('span'); n.className = 'dobra-nome';
+        const r = document.createElement('span'); r.className = 'dobra-res';
+        b.append(n, r);
+        b.addEventListener('click', () => { if (osDobra[k]) abrirDobraOS(k); else { osDobra[k] = true; pintarDobrasOS(); } });
+        el.insertBefore(b, el.firstChild);
+      }
+      const p = par ? par() : '';
+      b.querySelector('.dobra-nome').textContent = nome + (p ? ' (' + p + ')' : '');
+      b.querySelector('.dobra-res').textContent = res();
+      b.setAttribute('aria-expanded', osDobra[k] ? 'false' : 'true');
+      el.classList.toggle('fechado', !!osDobra[k]);
+    });
+  }
+  function abrirDobraOS(k) {
+    if (!osDobra || !osDobra[k]) return;
+    osDobra[k] = false;
+    pintarDobrasOS();
+    if (k === 'assin' && !osAssinaturaAtual && !osAssinDesenhou) window.limparAssinatura();   // o quadro só tem tamanho aberto
+  }
+  // abre o bloco onde está um campo (para rolar até ele)
+  function abrirDobraDe(el) { const b = el && el.closest('[data-dobra]'); if (b) abrirDobraOS(b.dataset.dobra); }
+  { let t = null; ['input', 'change', 'click', 'pointerup'].forEach(ev => $('modal-visita').addEventListener(ev, () => { clearTimeout(t); t = setTimeout(() => { if (!$('modal-visita').hidden) { pintarAusente(); pintarDobrasOS(); } }, 60); })); }
+  MQ_CURTA.addEventListener && MQ_CURTA.addEventListener('change', () => { if (!$('modal-visita').hidden) pintarDobrasOS(); });
+
+  // ---------- problema que volta: a mesma peça trocada 3 vezes em 60 dias no mesmo produtor ----------
+  const REPETIDA_DIAS = 60, REPETIDA_VEZES = 3;
+  const MOTIVO_REPETIDA = { ordenha: 'confira vácuo e pulsação' };
+  // lista = as OS do produtor; atual = { id, data, pecas } da OS aberta. Devolve os nomes das peças repetidas.
+  function trocasRepetidas(lista, atual) {
+    const ate = (atual && atual.data) || todayISO(), de = addDaysISO(ate, -REPETIDA_DIAS), cont = new Map();
+    const somar = (id, pecas) => (pecas || []).forEach(p => {
+      const nome = String(p.descricao || p.produto || '').trim(), k = p.catId ? 'c:' + p.catId : p.pecaId ? 'p:' + p.pecaId : 'd:' + normalizarBusca(nome);
+      if (!nome || !(Number(p.qtd != null ? p.qtd : p.quantidade) > 0)) return;
+      const c = cont.get(k) || { nome, os: new Set() };
+      c.os.add(id); cont.set(k, c);
+    });
+    (lista || []).forEach(o => { if ((!atual || o.id !== atual.id) && !o.arquivado && osConcluida(o) && o.data >= de && o.data <= ate) somar(o.id, o.pecas); });
+    if (atual) somar(atual.id || 'atual', atual.pecas);
+    return [...cont.values()].filter(c => c.os.size >= REPETIDA_VEZES).map(c => c.nome);
+  }
+  function pintarRepetida() {
+    const el = $('os-repetida');
+    let l = [];
+    try { l = osStatus === 'cancelada' ? [] : trocasRepetidas(visitas, { id: editingVisitaId, data: osStatus === 'concluida' ? $('visita-data').value : todayISO(), pecas: osPecas }); } catch (e) { extraErro(e); }
+    el.hidden = !l.length;
+    el.textContent = 'Troca repetida: ' + (MOTIVO_REPETIDA[novaVisitaCategoria] || 'confira o que está causando') + ' (' + l.slice(0, 3).join(', ') + ', 3 vezes ou mais em 60 dias)';
+  }
+
+  // ---------- produtor ausente: em vez da assinatura, uma foto do local ----------
+  function pintarAusente() {
+    const a = $('os-ausente').checked && !osAssinaturaAtual;
+    $('os-ausente-campo').hidden = !!osAssinaturaAtual;
+    $('os-ausente-box').hidden = !a;
+    $('os-assin-pad').hidden = !!osAssinaturaAtual || a;
+    $('os-assin-nome').hidden = a;
+    $('os-ausente-dica').textContent = fotosForm.length ? plural(fotosForm.length, 'foto', 'fotos') + ' nesta OS. No PDF vai escrito "Produtor ausente".' : 'Tire uma foto do local para concluir. No PDF vai escrito "Produtor ausente".';
+    $('os-ausente-foto').hidden = fotosForm.length >= 4;
+  }
+  $('os-ausente').addEventListener('change', () => { pintarAusente(); if (!$('os-ausente').checked && !osAssinDesenhou) window.limparAssinatura(); });
+  $('os-ausente-foto').addEventListener('click', () => $('foto-camera').click());
+
   function openVisitaModal(existing, opts = {}) {
     if (!currentProdutorId) return;
     if (existing && !podeEditarOS(existing)) { avisar('Você não tem permissão para mexer nesta OS.'); return; }
@@ -12692,6 +13073,8 @@
     iniciarFotosForm(existing);
     extrasPreparar(existing, opts);
     $('os-mais').open = false;
+    $('os-ausente').checked = !!(existing && existing.produtorAusente);
+    osDobra = null;
     pintarFormOS();
     $('modal-visita').hidden = false;
     $('modal-visita').querySelector('.modal-sheet').scrollTop = 0;
@@ -12727,9 +13110,12 @@
     const temServico = $('visita-desc').value.trim() || (novaVisitaCategoria === 'ordenha' && revisaoTemAlgo(readRevisaoItens())) ||
       (novaVisitaCategoria === 'resfriador' && $('visita-temp').value.trim() !== '') || extras.temAlgo;
     if (!temServico) falta.push(['o serviço feito', $('visita-desc')]);
-    if (!osAssinaturaAtual && !osAssinDesenhou) falta.push(['a assinatura do produtor', $('os-assin-pad')]);
+    const ausente = $('os-ausente').checked && !osAssinaturaAtual;
+    if (ausente && !fotosForm.length) falta.push(['a foto do local (produtor ausente)', $('os-ausente-box')]);
+    if (!ausente && !osAssinaturaAtual && !osAssinDesenhou) falta.push(['a assinatura do produtor', $('os-assin-pad')]);
     if (falta.length) {
       await avisar('Para concluir, falta ' + falta.map(f => f[0]).join(' e ') + '.');
+      falta.forEach(f => abrirDobraDe(f[1]));
       falta[0][1].scrollIntoView({ behavior: 'smooth', block: 'center' });
       if (falta[0][1] === $('visita-desc')) $('visita-desc').focus({ preventScroll: true });
       return;
@@ -12801,7 +13187,8 @@
     osEquipSel.forEach(id => { const e = equipamentosTodos.find(x => x.id === id); nomesEq[id] = e ? nomeEquip(e) + (e.marca ? ' ' + e.marca : '') : (((osBase && osBase.equipamentosNomes) || {})[id] || 'Equipamento'); });
     const dataServico = exec ? ($('visita-data').value || todayISO()) : ((osBase && osBase.data) || todayISO());
     let assinatura = osAssinaturaAtual;
-    const nova = exec ? assinaturaComoImagem() : null;
+    const ausente = exec && $('os-ausente').checked && !osAssinaturaAtual;
+    const nova = exec && !ausente ? assinaturaComoImagem() : null;
     if (nova) assinatura = nova;
     const payload = {
       numero: osNumeroForm || proximoNumeroOS(),
@@ -12818,6 +13205,7 @@
       assinatura: assinatura || null, assinadoPor: assinatura ? ($('os-assin-nome').value.trim() || '') : '', assinadaEm: nova ? agora : ((osBase && osBase.assinadaEm) || null),
       canceladaMotivo: st === 'cancelada' ? $('os-cancel-motivo').value.trim() : ''
     };
+    if (exec && (ausente || (osBase && osBase.produtorAusente))) payload.produtorAusente = ausente;
     payload.duracaoMin = duracaoMin(payload.horaInicio, payload.horaFim);
     if (exec) { const aprox = kmEstaAproximado(); if (aprox || (osBase && osBase.kmAproximado)) payload.kmAproximado = aprox; guardarPontoDoDia(vid, pid); }
     { const lvr = limparLevar(osLevar); if (lvr.length || (osBase && osBase.levar)) payload.levar = lvr; }
@@ -12902,13 +13290,21 @@
     renderPreventivaFicha();
     try { renderLimpFicha(); } catch (e) { extraErro(e); }
     try { renderTestesFicha(); } catch (e) { extraErro(e); }
-    lista.forEach(v => container.appendChild(cartaoOSFicha(v, ultimaRev, perfis)));
+    // as em aberto e as primeiras fechadas; o resto com "Carregar mais"
+    if (osFichaDe !== currentProdutorId) { osFichaDe = currentProdutorId; osFichaMostrar = 12; }
+    const alvo = osParaDestacar ? lista.findIndex(v => v.id === osParaDestacar) : -1;
+    const mostra = Math.max(osFichaMostrar, abertas + 3, alvo + 1);
+    lista.slice(0, mostra).forEach(v => container.appendChild(cartaoOSFicha(v, ultimaRev, perfis)));
+    $('visita-mais').hidden = lista.length <= mostra;
+    $('visita-mais').textContent = 'Carregar mais (' + (lista.length - mostra) + ')';
     if (osParaDestacar && visitas.some(v => v.id === osParaDestacar)) { const id = osParaDestacar; osParaDestacar = null; setTimeout(() => destacarOS(id), 60); }
     else if (osParaDestacar && visitasConfiavel) osParaDestacar = null;
   }
+  var osFichaMostrar = 12, osFichaDe = null;
+  $('visita-mais').addEventListener('click', () => { osFichaMostrar += 20; renderOSFicha(); });
   function destacarOS(id) {
     const el = document.querySelector('#visita-list [data-os="' + id + '"]');
-    if (!el) { osParaDestacar = id; return; }
+    if (!el) { osParaDestacar = id; if (visitas.some(v => v.id === id)) renderOSFicha(); return; }
     manutSub = 'os'; renderManutSub();
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     el.classList.remove('os-destaque'); void el.offsetWidth; el.classList.add('os-destaque');
@@ -12992,6 +13388,7 @@
       a.appendChild(img); a.appendChild(document.createTextNode('Assinado' + (v.assinadoPor ? ' por ' + v.assinadoPor : '')));
       card.appendChild(a);
     }
+    if (v.produtorAusente && !v.assinatura) bloco('Assinatura', 'Produtor ausente');
     if (st === 'cancelada' && v.canceladaMotivo) bloco('Cancelada', v.canceladaMotivo);
     if (feitos.length && osConcluida(v)) { const d = document.createElement('div'); d.className = 'proxima ok'; d.textContent = 'Próxima revisão: ' + fmtDate(addMonthsISO(v.data, MESES_ATE_REVISAO)); card.appendChild(d); }
     const autor = v.criadoPor && perfis[v.criadoPor] ? (perfis[v.criadoPor].name || '') : '';
@@ -13204,13 +13601,13 @@
     const hoje = todayISO(), em7 = addDaysISO(hoje, 7);
     const l = soAtividade ? osVisiveis().filter(daAtividade) : osVisiveis();
     const at = (a, b) => dataRefOS(a).localeCompare(dataRefOS(b)) || (Number(a.numero) || 0) - (Number(b.numero) || 0);
-    const atrasadas = l.filter(osAtrasada).sort(at);
+    const todasAtrasadas = l.filter(osAtrasada).sort(at), esquecidas = todasAtrasadas.filter(osEsquecida), atrasadas = todasAtrasadas.filter(o => !osEsquecida(o));
     const hojeL = l.filter(o => { const st = statusOS(o); return (st === 'agendada' || st === 'andamento') && !osAtrasada(o) && (o.agendadaPara === hoje || (st === 'andamento' && !o.agendadaPara)); })
       .sort((a, b) => (statusOS(a) === 'andamento' ? 0 : 1) - (statusOS(b) === 'andamento' ? 0 : 1) || porTurno(a, b) || at(a, b));
     const semana = l.filter(o => statusOS(o) === 'agendada' && o.agendadaPara > hoje && o.agendadaPara <= em7).sort((a, b) => dataRefOS(a).localeCompare(dataRefOS(b)) || porTurno(a, b) || at(a, b));
     const chamados = l.filter(o => statusOS(o) === 'aberta').sort((a, b) => (a.urgencia === 'urgente' ? 0 : 1) - (b.urgencia === 'urgente' ? 0 : 1) || (a.criadoEm || 0) - (b.criadoEm || 0));
     const concluidasHoje = l.filter(o => osConcluida(o) && o.data === hoje).length;
-    return { atrasadas, hoje: hojeL, semana, chamados, concluidasHoje };
+    return { atrasadas, esquecidas, hoje: hojeL, semana, chamados, concluidasHoje };
   }
   function renderHomeManut() {
     renderInicio();
@@ -13245,6 +13642,9 @@
     // os chamados sem data ficam junto das anotações, na lista única "Para agendar" (renderListaAnotacoes)
     $('hm-tudo-certo').hidden = !!(pm.atrasadas.length || pm.hoje.length);
     // o resto: recolhido, com o número no título; some quando é zero
+    $('hm-sec-esquecidas').hidden = !pinta('hm-esquecidas', pm.esquecidas, 8, { status: 'esquecidas' });
+    $('hm-esquecidas-n').textContent = String(pm.esquecidas.length);
+    renderFaxina(pm.esquecidas);
     $('hm-sec-semana').hidden = !pinta('hm-semana', pm.semana, 8, {});
     $('hm-semana-n').textContent = String(pm.semana.length);
     // preventivas: revisões vencidas ou vencendo nos próximos 15 dias
@@ -13311,6 +13711,107 @@
   $('mais-ordens').addEventListener('click', () => abrirOrdens());
   $('mais-chamado').addEventListener('click', () => abrirChamado({}));
   $('mais-tarefas').addEventListener('click', () => abrirEncaminhamentos());
+
+  // ---------- Faxina da semana: as esquecidas, uma por uma ou marcando várias ----------
+  // Aparece no Início toda segunda, até a pessoa resolver ou tocar em "Agora não" (vale para a semana, neste aparelho).
+  const FAXINA_KEY = DEMO_ATIVO ? 'auriverde_demo_faxina' : 'auriverde_faxina';
+  var faxSel = new Set(), faxAcao = null, faxLista = [];
+  const faxinaDeHoje = l => new Date().getDay() === 1 && l.some(podeEditarOS) && lerLS(FAXINA_KEY, '') !== inicioSemana(0);
+  function renderFaxina(l) {
+    const mostra = faxinaDeHoje(l), n = l.filter(podeEditarOS).length;
+    $('fax-card').hidden = !mostra;
+    $('fax-card-txt').textContent = plural(n, 'OS está atrasada', 'OS estão atrasadas') + ' há mais de 30 dias. Já foi feita, precisa de outro dia ou não vai mais acontecer?';
+    $('hm-esquecidas-faxina').hidden = !n;
+    if (!$('modal-faxina').hidden) pintarFaxina();
+  }
+  function abrirFaxina() { faxSel = new Set(); pintarFaxina(); $('modal-faxina').hidden = false; $('modal-faxina').querySelector('.modal-sheet').scrollTop = 0; }
+  function pintarFaxina() {
+    faxLista = painelManut(true).esquecidas.filter(podeEditarOS);
+    const ids = new Set(faxLista.map(o => o.id));
+    faxSel.forEach(id => { if (!ids.has(id)) faxSel.delete(id); });
+    $('fax-sub').textContent = faxLista.length ? plural(faxLista.length, 'OS marcada', 'OS marcadas') + ' para mais de 30 dias atrás.' : 'Tudo em dia. Nenhuma OS esquecida.';
+    $('fax-todas').closest('label').hidden = faxLista.length < 2;
+    $('fax-todas').checked = faxLista.length > 0 && faxSel.size === faxLista.length;
+    const box = $('fax-lista');
+    box.innerHTML = '';
+    faxLista.forEach(o => {
+      const d = document.createElement('div');
+      d.className = 'fax-item';
+      d.dataset.os = o.id;
+      const cab = document.createElement('label'); cab.className = 'fax-item-cab';
+      const c = document.createElement('input'); c.type = 'checkbox'; c.checked = faxSel.has(o.id);
+      c.addEventListener('change', () => { if (c.checked) faxSel.add(o.id); else faxSel.delete(o.id); pintarFaxVarias(); });
+      const t = document.createElement('span'); t.className = 'fax-item-txt';
+      const nome = document.createElement('div'); nome.className = 'fax-item-nome'; nome.textContent = (o.produtorNome || 'Produtor') + ' · ' + numOS(o.numero);
+      const sub = document.createElement('div'); sub.className = 'fax-item-sub';
+      sub.textContent = 'Marcada para ' + fmtDate(o.agendadaPara) + (nomeReal(o.tecnicoId) ? ' · ' + nomeReal(o.tecnicoId) : '') + (o.motivo ? ' · ' + o.motivo : '');
+      t.append(nome, sub); cab.append(c, t);
+      const ac = document.createElement('div'); ac.className = 'fax-acoes';
+      [['concluir', 'Concluir (já foi feita)', 'primaria'], ['reagendar', 'Reagendar', ''], ['cancelar', 'Cancelar', '']].forEach(([k, txt, cls]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao ' + cls; b.textContent = txt;
+        b.setAttribute('aria-label', txt + ': ' + numOS(o.numero));
+        b.addEventListener('click', () => faxPedir(k, [o]));
+        ac.appendChild(b);
+      });
+      d.append(cab, ac);
+      box.appendChild(d);
+    });
+    pintarFaxVarias();
+  }
+  function pintarFaxVarias() {
+    $('fax-varias').hidden = faxSel.size < 1;
+    $('fax-varias-n').textContent = plural(faxSel.size, 'marcada', 'marcadas');
+    $('fax-todas').checked = faxLista.length > 0 && faxSel.size === faxLista.length;
+  }
+  function faxPedir(k, l) {
+    if (!l.length) return;
+    faxAcao = { k, l };
+    const qual = l.length === 1 ? numOS(l[0].numero) + ' · ' + (l[0].produtorNome || '') : plural(l.length, 'OS', 'OS');
+    $('faxa-tit').textContent = { concluir: 'Concluir (já foi feita)', reagendar: 'Reagendar', cancelar: 'Cancelar' }[k];
+    $('faxa-sub').textContent = qual + (k === 'concluir' ? '. Fica concluída no dia em que estava marcada' + (l.length === 1 ? ' (' + fmtDate(l[0].agendadaPara) + ')' : '') + ', sem assinatura. Se tiver peça com preço, vira venda nessa data, como toda OS concluída.'
+      : k === 'cancelar' ? '. Continua guardada, como cancelada.' : '');
+    $('faxa-data-campo').hidden = k !== 'reagendar';
+    $('faxa-motivo-campo').hidden = k !== 'cancelar';
+    $('faxa-data').min = todayISO();
+    $('faxa-data').value = addDaysISO(todayISO(), 1);
+    $('faxa-motivo').value = '';
+    $('faxa-ok').textContent = { concluir: 'Concluir', reagendar: 'Reagendar', cancelar: 'Cancelar a OS' }[k];
+    $('modal-fax-acao').hidden = false;
+  }
+  async function faxGravar(o, k, dado) {
+    const agora = Date.now(), v = await osCompleta(o.produtorId, o.id);
+    if (v && (!osAtiva(v) || v.arquivado)) return;   // outra pessoa já resolveu
+    const st = { concluir: 'concluida', reagendar: 'agendada', cancelar: 'cancelada' }[k], acao = { concluir: 'concluiu', reagendar: 'agendou', cancelar: 'cancelou' }[k];
+    const m = { status: st, atualizadoPor: viewerId || null, atualizadoEm: agora, historico: ((v || o).historico || []).concat([{ acao, status: st, por: viewerId || null, em: agora }]).slice(-30) };
+    if (k === 'concluir') Object.assign(m, { data: o.agendadaPara, concluidaEm: agora, concluidaPor: viewerId || null, descricao: (v || o).descricao || 'Já tinha sido feita (faxina da semana).' });
+    else if (k === 'reagendar') Object.assign(m, { agendadaPara: dado, agendadaPeriodo: '', agendadaHora: '' });
+    else Object.assign(m, { canceladaMotivo: dado, canceladaEm: agora, canceladaPor: viewerId || null });
+    if (v) gravarOS(o.produtorId, o.id, { ...v, ...m }, m);
+    else { gravar('update', 'produtores/' + o.produtorId + '/visitas/' + o.id, m); gravar('update', 'ordens/' + o.id, m); }
+    const p = produtorPorId(o.produtorId);
+    if (k === 'concluir' && p && o.agendadaPara > (p.ultimaVisitaData || '')) updateProdutor(p.id, { ultimaVisitaData: o.agendadaPara, ultimaVisitaCategoria: o.categoria || 'ordenha' });
+    registrarAtividade(acao, 'os', o.id, (o.produtorNome || '') + ' · ' + numOS(o.numero), 'faxina da semana');
+  }
+  $('faxa-ok').addEventListener('click', async () => {
+    if (!faxAcao) return;
+    const { k, l } = faxAcao, dado = k === 'reagendar' ? $('faxa-data').value : k === 'cancelar' ? $('faxa-motivo').value.trim() : '';
+    if (k === 'reagendar' && !(dado >= todayISO())) { avisar('Escolha um dia de hoje em diante.'); return; }
+    if (k === 'cancelar' && !dado) { avisar('Escreva por que foi cancelada.'); return; }
+    $('faxa-ok').disabled = true;
+    try { for (const o of l) await faxGravar(o, k, dado); } catch (e) { extraErro(e); avisar('Não consegui gravar agora. Tente de novo.'); }
+    $('faxa-ok').disabled = false;
+    $('modal-fax-acao').hidden = true;
+    l.forEach(o => faxSel.delete(o.id));
+    avisoRapido({ concluir: plural(l.length, 'OS concluída', 'OS concluídas'), reagendar: plural(l.length, 'OS reagendada', 'OS reagendadas'), cancelar: plural(l.length, 'OS cancelada', 'OS canceladas') }[k]);
+    pintarFaxina();
+  });
+  $('faxa-voltar').addEventListener('click', () => { $('modal-fax-acao').hidden = true; });
+  $('fax-fechar').addEventListener('click', () => { $('modal-faxina').hidden = true; });
+  $('fax-abrir').addEventListener('click', abrirFaxina);
+  $('hm-esquecidas-faxina').addEventListener('click', abrirFaxina);
+  $('fax-depois').addEventListener('click', () => { gravarLS(FAXINA_KEY, inicioSemana(0)); $('fax-card').hidden = true; });
+  $('fax-todas').addEventListener('change', () => { faxSel = new Set($('fax-todas').checked ? faxLista.map(o => o.id) : []); pintarFaxina(); });
+  document.querySelectorAll('#fax-varias [data-fax]').forEach(b => b.addEventListener('click', () => faxPedir(b.dataset.fax, faxLista.filter(o => faxSel.has(o.id)))));
 
   // ---------- repetir a última OS concluída do produtor ----------
   // Copia o que é, o serviço e as peças (com o preço de hoje). Mão de obra, fotos, medições e assinatura não vêm.
@@ -14223,6 +14724,7 @@
   function paraAgendar() {
     const itens = [], antigas = [];
     if (focoManutencao()) painelManut(true).chamados.forEach(o => itens.push({ o, ordem: o.urgencia === 'urgente' ? 0 : 2 }));
+    if (focoManutencao() && podeLancar('visitas')) revisoesParaAgendar().forEach(g => itens.push({ g, ordem: 2.5 }));
     const corte = Date.now() - AN_DIAS_ANTIGA * 86400000;
     if (podeAnotar()) anotacoesAbertas().filter(daAtividade).forEach(an => {
       const r = interpretarAnotacao(an.texto, an.criadoEm ? isoDeData(new Date(an.criadoEm)) : todayISO());
@@ -14235,7 +14737,52 @@
     return { itens, antigas };
   }
   function descartarAnotacao(an) { return gravar('update', 'anotacoes/' + an.id, { situacao: 'descartada', descartadaEm: Date.now(), descartadaPor: viewerId || null }); }
-  function linhaParaAgendar({ o, an, r, ordem }) {
+  // revisão vencida entra sozinha, agrupada por linha e cidade; quem já tem preventiva aberta ou visita marcada fica de fora
+  function revisoesParaAgendar() {
+    if (atividadeAtual !== 'leite') return [];
+    const hoje = todayISO(), lim = addDaysISO(hoje, REVISAO_ALERTA_DIAS), tem = new Set();
+    osVisiveis().forEach(o => { if (osAtiva(o) && !osEsquecida(o) && (tipoOS(o) === 'preventiva' || (o.agendadaPara >= hoje && o.agendadaPara <= lim))) tem.add(o.produtorId); });
+    const gs = new Map();
+    produtores.forEach(p => {
+      if (!p.proximaRevisao || p.proximaRevisao >= hoje || tem.has(p.id) || situacaoDe(p) === 'inativo' || !atividadesDoProdutor(p).includes('leite')) return;
+      const k = chaveLinha(p);
+      if (!gs.has(k.chave)) gs.set(k.chave, { chave: k.chave, rotulo: k.rotulo, l: [] });
+      gs.get(k.chave).l.push(p);
+    });
+    const out = [...gs.values()];
+    out.forEach(g => { g.l.sort((a, b) => a.proximaRevisao.localeCompare(b.proximaRevisao)); });
+    return out.sort((a, b) => b.l.length - a.l.length || a.l[0].proximaRevisao.localeCompare(b.l[0].proximaRevisao));
+  }
+  var anGruposAbertos = new Set();
+  function linhaDaRevisao(p) {
+    const it = document.createElement('div');
+    it.className = 'an-item';
+    it.innerHTML = '<div class="an-item-corpo" role="button" tabindex="0"><div class="an-item-txt"></div><div class="an-item-sub"></div></div><div class="an-item-acoes"><button type="button" class="os-acao an-mini primaria">Agendar</button></div>';
+    it.querySelector('.an-item-txt').textContent = p.nome || 'Produtor';
+    it.querySelector('.an-item-sub').textContent = [proximaStatus(p.proximaRevisao).txt, localDoProdutor(p)].filter(Boolean).join(' · ');
+    it.querySelector('.an-item-corpo').addEventListener('click', () => openProdutor(p.id, { aba: 'visitas', voltar: 'home' }));
+    const b = it.querySelector('button');
+    b.setAttribute('aria-label', 'Agendar a revisão de ' + (p.nome || ''));
+    b.addEventListener('click', () => agendarRevisao(p, 'home'));
+    return it;
+  }
+  function linhaDoGrupo(g) {
+    if (g.l.length === 1) return linhaDaRevisao(g.l[0]);
+    const cx = document.createElement('div'), aberto = anGruposAbertos.has(g.chave);
+    const it = document.createElement('div');
+    it.className = 'an-item';
+    it.innerHTML = '<div class="an-item-corpo"><div class="an-item-txt"></div><div class="an-item-sub"></div></div><div class="an-item-acoes"><button type="button" class="os-acao an-mini"></button></div>';
+    it.querySelector('.an-item-txt').textContent = plural(g.l.length, 'revisão vencida', 'revisões vencidas') + ' · ' + g.rotulo;
+    it.querySelector('.an-item-sub').textContent = g.l.slice(0, 3).map(p => primeiroNome(p.nome) || p.nome).join(', ') + (g.l.length > 3 ? ' e mais ' + (g.l.length - 3) : '');
+    const b = it.querySelector('button');
+    b.textContent = aberto ? 'Fechar' : 'Ver'; b.setAttribute('aria-expanded', aberto ? 'true' : 'false'); b.setAttribute('aria-label', (aberto ? 'Fechar' : 'Ver') + ' as revisões de ' + g.rotulo);
+    b.addEventListener('click', () => { if (aberto) anGruposAbertos.delete(g.chave); else anGruposAbertos.add(g.chave); renderListaAnotacoes(); });
+    cx.appendChild(it);
+    if (aberto) { const d = document.createElement('div'); d.className = 'an-grupo'; g.l.forEach(p => d.appendChild(linhaDaRevisao(p))); cx.appendChild(d); }
+    return cx;
+  }
+  function linhaParaAgendar({ o, an, r, ordem, g }) {
+    if (g) return linhaDoGrupo(g);
     const it = document.createElement('div');
     it.className = 'an-item';
     it.innerHTML = '<div class="an-item-corpo"><div class="an-item-txt"></div><div class="an-item-sub"></div></div><div class="an-item-acoes"></div>';
@@ -14269,7 +14816,7 @@
     if (!card) return;
     let d = { itens: [], antigas: [] };
     try { d = paraAgendar(); } catch (e) { extraErro(e); }
-    const total = d.itens.length + d.antigas.length;
+    const linhas = d.itens.length + d.antigas.length, total = d.itens.reduce((n, x) => n + (x.g ? x.g.l.length : 1), 0) + d.antigas.length;
     card.hidden = !total;
     $('an-lista-n').textContent = String(total);
     const box = $('an-lista');
@@ -14289,7 +14836,7 @@
       box.appendChild(cab);
       d.antigas.forEach(x => box.appendChild(linhaParaAgendar(x)));
     }
-    if (total > Math.min(AN_NO_INICIO, d.itens.length)) {
+    if (linhas > Math.min(AN_NO_INICIO, d.itens.length)) {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'bloco-editar an-ver'; b.textContent = anVerTodos ? 'Ver menos' : 'Ver todos (' + total + ')';
       b.setAttribute('aria-expanded', anVerTodos ? 'true' : 'false');
@@ -14529,7 +15076,8 @@
   }
   function chaveLinha(p) {
     const l = String(p.linha || '').trim(), c = String(p.cidade || '').trim();
-    return l ? { chave: 'l:' + normalizarBusca(l), rotulo: l } : c ? { chave: 'c:' + normalizarBusca(c), rotulo: c } : { chave: '-', rotulo: 'Sem linha nem cidade' };
+    const cid = normalizarBusca(c);   // linhas com o mesmo nome em cidades diferentes não se misturam
+    return l ? { chave: 'l:' + normalizarBusca(l) + '|' + cid, rotulo: l + (c ? ' · ' + c : ''), cid } : c ? { chave: 'c:' + cid, rotulo: c, cid } : { chave: '-', rotulo: 'Sem linha nem cidade', cid: '' };
   }
   function montarSugestao(tecId) {
     const hoje = todayISO(), lim15 = addDaysISO(hoje, REVISAO_ALERTA_DIAS);
@@ -14581,7 +15129,7 @@
     const grupos = {};
     Object.values(nec).forEach(n => {
       const k = chaveLinha(n.p);
-      (grupos[k.chave] = grupos[k.chave] || { chave: k.chave, rotulo: k.rotulo, itens: [], prio: 9, desde: '9' }).itens.push(n);
+      (grupos[k.chave] = grupos[k.chave] || { chave: k.chave, rotulo: k.rotulo, cid: k.cid, itens: [], prio: 9, desde: '9' }).itens.push(n);
     });
     const lista = Object.values(grupos);
     lista.forEach(g => {
@@ -14594,7 +15142,8 @@
     const dias = proximosDiasUteis(hoje, 5).map(d => {
       const ja = ativas.filter(o => o.tecnicoId === tecId && (statusOS(o) === 'agendada' || statusOS(o) === 'andamento') && o.agendadaPara === d);
       const linhas = new Set(ja.map(o => { const p = produtorPorId(o.produtorId); return p ? chaveLinha(p).chave : ''; }).filter(Boolean));
-      return { data: d, ja: ja.length, livre: Math.max(0, max - ja.length), linhas, itens: [], aceito: false };
+      const cids = new Set(ja.map(o => { const p = produtorPorId(o.produtorId); return p ? chaveLinha(p).cid : ''; }).filter(Boolean));
+      return { data: d, ja: ja.length, livre: Math.max(0, max - ja.length), linhas, cids, itens: [], aceito: false };
     });
     const fora = [];
     lista.forEach(g => {
@@ -14605,6 +15154,8 @@
         const dia = g.prio === 0
           ? (dias.find(d => cabe(d)) || comLivre[0])                                   // urgente: o quanto antes
           : (dias.find(d => d.linhas.has(g.chave) && d.livre > 0)                       // a mesma linha no mesmo dia
+            || (g.cid && (dias.find(d => d.cids.has(g.cid) && cabe(d)) || dias.find(d => d.cids.has(g.cid) && d.livre > 0)))   // a mesma cidade
+            || dias.find(d => cabe(d) && !d.cids.size)                                  // um dia ainda vazio
             || dias.find(d => cabe(d))                                                  // o primeiro dia em que o grupo cabe inteiro
             || comLivre[0]);                                                            // não cabe inteiro: divide
         if (!dia) { fora.push(...resto); break; }
@@ -14612,6 +15163,7 @@
         resto.splice(0, n).forEach(it => dia.itens.push({ ...it, grupo: g.rotulo, chave: g.chave }));
         dia.livre -= n;
         dia.linhas.add(g.chave);
+        if (g.cid) dia.cids.add(g.cid);
       }
     });
     return { tecId, dias, fora, max };
@@ -14828,6 +15380,7 @@
       box.appendChild(row);
     });
     $('vr-vazio').hidden = vr.itens.length > 0;
+    pintarKitAviso('vr-kit-aviso', vr.itens);
     $('vr-total').textContent = fmt(r2(vr.itens.reduce((s, i) => s + vrSubtotal(i), 0)));
   }
   $('vr-add').addEventListener('click', () => abrirCatalogo({ onde: 'rapida', titulo: 'Adicionar produto', aoEscolher: x => { if (!vr) return; porItemNaVendaRapida(x, 1); pintarVendaRapida(); } }));
@@ -16195,7 +16748,7 @@
     return t;
   }
   // primeira vez neste aparelho: já guarda a cópia, para o catálogo abrir depois na propriedade, sem sinal
-  function guardarTabelasNoAparelho() {
+  async function guardarTabelasNoAparelho() {
     if (!(podeLancar('visitas') || podeVer('vendas') || podeVer('calc'))) return;
     if (lerEspelho(ESPELHO_PREFIXO + 'tabelas-preco', []).length) return;
     lerTabelasPreco().catch(() => {});
@@ -17149,6 +17702,13 @@
     avisoRapido('Kit salvo.');
     return true;
   }
+  // aviso em cima das peças: as do kit que ainda estão sem preço (some quando o preço é preenchido ou a peça sai)
+  const kitNomes = new Set();
+  function pintarKitAviso(id, itens) {
+    const n = (itens || []).filter(i => !(Number(i.precoUnit) > 0) && !(Number(i.valor) > 0) && [...kitNomes].some(k => normalizarBusca(i.descricao || i.produto || '').startsWith(k))).length;
+    $(id).hidden = !n;
+    $(id).textContent = plural(n, 'peça do kit sem preço', 'peças do kit sem preço');
+  }
   const itemDoKit = i => catDoLancado(i.catId, i.pecaId, i.descricao);
   // janela "Kit": escolhe e lança tudo; por(x, qtd) põe cada peça no lugar certo
   async function abrirKits(atividade, por, depois) {
@@ -17166,16 +17726,13 @@
         b.disabled = true;
         await carregarCatalogo();
         $('modal-kit').hidden = true;
-        let fora = 0, semPreco = 0;
         k.itens.forEach(i => {
-          const x = itemDoKit(i), q = Number(i.qtd) > 0 ? Number(i.qtd) : 1;
-          if (!x) fora++; else if (x.semPreco) semPreco++;
-          por(x || { avulsa: true, texto: i.descricao }, q);
+          const x = itemDoKit(i);
+          if (!x || x.semPreco) kitNomes.add(normalizarBusca(x ? x.descricao : i.descricao));
+          por(x || { avulsa: true, texto: i.descricao }, Number(i.qtd) > 0 ? Number(i.qtd) : 1);
         });
         depois();
         avisoRapido('Kit "' + k.nome + '": ' + plural(k.itens.length, 'peça lançada', 'peças lançadas') + '. Confira as quantidades.');
-        if (fora || semPreco) avisar([fora ? plural(fora, 'peça não está ligada', 'peças não estão ligadas') + ' ao catálogo: entrou só o nome, sem preço.' : '',
-          semPreco ? plural(semPreco, 'peça está', 'peças estão') + ' com o preço a definir.' : '', 'Confira antes de salvar.'].filter(Boolean).join(' '));
       });
       box.appendChild(b);
     });
@@ -17203,13 +17760,32 @@
         b.type = 'button'; b.className = 'adm-peca';
         b.innerHTML = '<span class="pe-item-txt"><span class="pe-item-desc"></span><span class="pe-item-cod"></span></span>';
         b.querySelector('.pe-item-desc').textContent = k.nome;
-        const soltas = (k.itens || []).filter(i => !i.catId && !i.pecaId).length;
-        b.querySelector('.pe-item-cod').textContent = plural((k.itens || []).length, 'peça', 'peças') + (soltas ? ' · falta escolher ' + soltas + ' no catálogo' : '');
+        const soltas = (k.itens || []).filter(kitSolta);
+        b.querySelector('.pe-item-cod').textContent = plural((k.itens || []).length, 'peça', 'peças') + (soltas.length ? ' · ' + plural(soltas.length, 'peça não está ligada', 'peças não estão ligadas') + ' ao catálogo' : '');
         b.addEventListener('click', () => abrirKitEd(k));
         box.appendChild(b);
+        if (!soltas.length) return;
+        const cx = document.createElement('div'); cx.className = 'kit-soltas';
+        soltas.forEach(i => {
+          const l = document.createElement('div'); l.className = 'kit-solta';
+          const t = document.createElement('span'); t.textContent = i.descricao;
+          const lig = document.createElement('button'); lig.type = 'button'; lig.className = 'os-acao'; lig.textContent = 'Ligar ao catálogo';
+          lig.setAttribute('aria-label', 'Ligar ' + i.descricao + ' ao catálogo');
+          const n = k.itens.indexOf(i);
+          lig.addEventListener('click', () => abrirCatalogo({ onde: 'levar', titulo: 'Qual peça é "' + i.descricao + '"?', atividade: k.atividade || 'leite', aoEscolher: x => {
+            if (x.avulsa) { avisar('Escolha uma peça da lista do catálogo.'); return; }
+            gravarKits(kits.map(y => (y.id !== k.id ? y : { ...y, itens: y.itens.map((z, j) => (j !== n ? z : { ...z, catId: x.id || null, pecaId: x.pecaId || null, codigo: x.codigo || '', descricao: x.descricao || z.descricao, unidade: x.unidade || 'un' })) })));
+          } }));
+          l.append(t, lig);
+          cx.appendChild(l);
+        });
+        box.appendChild(cx);
       });
     });
   }
+  // peça do kit que não está no catálogo (ou que saiu dele)
+  const kitSolta = i => (i.catId || i.pecaId) && !catCache ? false : catCache ? !itemDoKit(i) : true;
+  $('adm-sec-kits').addEventListener('toggle', () => { if ($('adm-sec-kits').open) carregarCatalogo().then(renderKitsAdmin).catch(() => {}); });
   function abrirKitEd(k) {
     if (!ehAdmin()) return;
     kitEd = k ? clonar(k) : { id: novoId(), nome: '', atividade: atividadeAtual, itens: [] };
@@ -17579,7 +18155,7 @@
   var osFiltro = { status: 'ativas', tipo: '', tecnico: '', periodo: '' }, osSemana = 0, osDiaSel = null;
   (function montarFiltrosOS() {
     const st = $('os-f-status');
-    [['ativas', 'Em aberto (todas)'], ['atrasadas', 'Atrasadas'], ['aberta', 'Chamados abertos'], ['agendada', 'Agendadas'], ['andamento', 'Em andamento'],
+    [['ativas', 'Em aberto (todas)'], ['atrasadas', 'Atrasadas'], ['esquecidas', 'Esquecidas (mais de 30 dias)'], ['aberta', 'Chamados abertos'], ['agendada', 'Agendadas'], ['andamento', 'Em andamento'],
       ['concluida', 'Concluídas'], ['cancelada', 'Canceladas'], ['', 'Todas as situações']].forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; st.appendChild(o); });
     const tp = $('os-f-tipo');
     [['', 'Todos os tipos']].concat(Object.entries(OS_TIPOS)).forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; tp.appendChild(o); });
@@ -17617,10 +18193,12 @@
     const per = periodoOS();
     return osVisiveis().filter(o => {
       if (!daAtividade(o)) return false;
+      if (o._res && !termo) return false;   // só o resumo na memória: aparece com "Carregar mais"
       const st = statusOS(o);
       if (osFiltro.status === 'ativas' && !osAtiva(o)) return false;
       if (osFiltro.status === 'atrasadas' && !osAtrasada(o)) return false;
-      if (osFiltro.status && !['ativas', 'atrasadas'].includes(osFiltro.status) && st !== osFiltro.status) return false;
+      if (osFiltro.status === 'esquecidas' && !osEsquecida(o)) return false;
+      if (osFiltro.status && !['ativas', 'atrasadas', 'esquecidas'].includes(osFiltro.status) && st !== osFiltro.status) return false;
       if (osFiltro.tipo && tipoOS(o) !== osFiltro.tipo) return false;
       if (osFiltro.tecnico === 'eu' && o.tecnicoId !== viewerId) return false;
       if (osFiltro.tecnico === '__sem' && o.tecnicoId) return false;
@@ -17663,12 +18241,33 @@
     const lista = filtrarOS();
     const box = $('os-lista');
     box.innerHTML = '';
-    lista.slice(0, 150).forEach(o => box.appendChild(cartaoOS(o, 'ordens')));
+    const chave = JSON.stringify([osFiltro, $('os-busca').value, $('os-f-de').value, $('os-f-ate').value, atividadeAtual]);
+    if (chave !== osListaChave) { osListaChave = chave; osMostrar = OS_PAGINA; }
+    lista.slice(0, osMostrar).forEach(o => box.appendChild(cartaoOS(o, 'ordens')));
+    // "Carregar mais": primeiro o resto da lista; depois as OS de mais de 90 dias, que não ficam na memória
+    const fechadas = !['ativas', 'atrasadas', 'esquecidas', 'aberta', 'agendada', 'andamento'].includes(osFiltro.status), per = periodoOS();
+    const faltam = lista.length - osMostrar, antigasN = fechadas && !(per && per[0] >= osCorte) ? antigasNoResumo() : 0;
+    $('os-mais-btn').hidden = faltam <= 0 && !antigasN;
+    $('os-mais-btn').textContent = faltam > 0 ? 'Carregar mais (' + faltam + ')' : 'Carregar mais antigas';
     $('os-vazio').hidden = lista.length > 0;
     $('os-vazio').textContent = !todas.length ? (migracaoFeita || ordensConfiavel ? 'Nenhuma ordem de serviço ainda. Toque em "+ Nova OS" ou abra um chamado.' : 'Carregando as ordens de serviço…') : 'Nenhuma OS com esses filtros.';
     marcarAbertoNaLista();
-    $('os-contagem').textContent = lista.length > 150 ? 'Mostrando 150 de ' + lista.length + '. Use os filtros para achar as outras.' : (lista.length ? plural(lista.length, 'OS', 'OS') + ' na lista' : '');
+    $('os-contagem').textContent = faltam > 0 ? 'Mostrando ' + osMostrar + ' de ' + lista.length + '.' : (lista.length ? plural(lista.length, 'OS', 'OS') + ' na lista' : '');
   }
+  const OS_PAGINA = 40;
+  var osMostrar = OS_PAGINA, osListaChave = '';
+  $('os-mais-btn').addEventListener('click', async () => {
+    if (filtrarOS().length > osMostrar) { osMostrar += OS_PAGINA; renderOrdens(); return; }
+    const b = $('os-mais-btn');
+    b.disabled = true; b.textContent = 'Carregando…';
+    // de 6 em 6 meses, até a mais antiga (com datas escolhidas, vai direto até a primeira)
+    const per = periodoOS(), velha = antigaMaisVelha(), passo = addMonthsISO(antigasDe || osCorte, -6);
+    const ok = await montarAntigas(per ? [per[0], velha].sort()[1] : (passo < velha ? velha : passo));
+    b.disabled = false;
+    if (!ok) avisar('Sem internet e sem cópia neste aparelho. Tente de novo quando voltar o sinal.');
+    osMostrar += OS_PAGINA;
+    renderOrdens();
+  });
   const DIAS_SEM = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
   function renderAgendaSemana(todas) {
     const ini = inicioSemana(osSemana);
@@ -17728,7 +18327,8 @@
     const texto = btn.textContent;
     btn.disabled = true; btn.textContent = 'Gerando…';
     try {
-      const doMes = osVisiveis().filter(o => (dataRefOS(o) || '').slice(0, 7) === mes)
+      if (!(await montarAntigas(mes + '-01'))) { avisar('Este mês está guardado só na internet. Conecte e tente de novo.'); return; }
+      const doMes = osVisiveis().filter(o => !o._res && (dataRefOS(o) || '').slice(0, 7) === mes)
         .sort((a, b) => dataRefOS(a).localeCompare(dataRefOS(b)) || (Number(a.numero) || 0) - (Number(b.numero) || 0));
       if (!doMes.length) { avisar('Nenhuma OS em ' + fmtMesLongo(mes) + '.'); return; }
       const perfis = await perfisDe(doMes.map(o => o.tecnicoId));
@@ -17938,7 +18538,8 @@
       doc.text(pdfTxt(v.assinadoPor || p.nome || 'Produtor'), M, ly + 4.5);
       doc.text(pdfTxt(tecNome || 'Técnico'), M + aw + 12, ly + 4.5);
       fonte(7.5); cT(SUAVE);
-      doc.text(pdfTxt('Produtor' + (v.assinadaEm ? ' · assinado em ' + new Date(v.assinadaEm).toLocaleDateString('pt-BR') : '')), M, ly + 8.3);
+      doc.text(pdfTxt('Produtor' + (v.assinadaEm ? ' · assinado em ' + new Date(v.assinadaEm).toLocaleDateString('pt-BR') : v.produtorAusente && !v.assinatura ? ' ausente no atendimento · foto do local nesta OS' : '')), M, ly + 8.3);
+      if (v.produtorAusente && !v.assinatura) { fonte(11, 'bold'); cT(TINTA); doc.text('PRODUTOR AUSENTE', M + aw / 2, ly - 4, { align: 'center' }); fonte(7.5); cT(SUAVE); }
       doc.text('Técnico responsável', M + aw + 12, ly + 8.3);
       // rodapé
       const n = doc.getNumberOfPages();
@@ -19091,6 +19692,7 @@
   function sincronizarConjuntos(pid, lista, confiavel) {
     const n = conjuntosDeEquip(lista), med = medidorDeEquip(lista);
     const mudou = conjCache[pid] !== n || medCache[pid] !== med;
+    planoMemo = null;
     conjCache[pid] = n;
     medCache[pid] = med;
     if (confiavel && dbRef && podeLancar('visitas')) atualizarResumoProdutor(pid, { conjuntosOrdenha: n, medidorOrdenha: med });
@@ -19420,8 +20022,18 @@
 
   // ---------- painel geral de preventivas (todos os produtores, pela data) ----------
   var pvFiltro = 'proximas', pvVoltar = 'home', conjCarregando = false, conjTentado = false;
+  var planoMemo = null;
   function planoGeral() {
     if (acesso.estado !== 'ativo' || !podeVer('visitas')) return [];
+    if (!MODO_TV && !antigasTentou) return [];   // sem as trocas antigas tudo pareceria vencido: espera o resumo chegar
+    // a mesma tela pede várias vezes seguidas: só refaz quando algo mudou
+    const chave = [ordensIndice, produtores, cfgPrev, visitas, currentProdutorId, visitasConfiavel, todayISO(), acesso];
+    if (planoMemo && Date.now() - planoMemo.em < 1500 && planoMemo.chave.every((x, i) => x === chave[i])) return planoMemo.l;
+    const l = calcularPlanoGeral();
+    planoMemo = { chave, l, em: Date.now() };
+    return l;
+  }
+  function calcularPlanoGeral() {
     const porPid = {};
     osVisiveis().forEach(o => { (porPid[o.produtorId] = porPid[o.produtorId] || []).push(o); });
     return produtores.filter(p => situacaoDe(p) !== 'inativo').map(p => ({
@@ -19440,6 +20052,7 @@
           try {
             const l = await lerColecaoEstrita('produtores/' + p.id + '/equipamentos');
             conjCache[p.id] = conjuntosDeEquip(l);
+            planoMemo = null;
             medCache[p.id] = medidorDeEquip(l);
             if (podeLancar('visitas')) atualizarResumoProdutor(p.id, { conjuntosOrdenha: conjCache[p.id], medidorOrdenha: medCache[p.id] });
           } catch (e) { /* sem conexão: tenta outra vez depois */ }
@@ -20145,7 +20758,7 @@
     return Object.keys(h).map(Number).sort((a, b) => a - b).map(n => ({ n, ...h[n][h[n].length - 1] })).filter(x => x.r.nivel === 'fora');
   }
   function limpForaGeral() {
-    if (acesso.estado !== 'ativo' || !podeVer('visitas')) return [];
+    if (acesso.estado !== 'ativo' || !podeVer('visitas') || (!MODO_TV && !antigasTentou)) return [];
     const porPid = {};
     osVisiveis().forEach(o => { (porPid[o.produtorId] = porPid[o.produtorId] || []).push(o); });
     const out = [];
@@ -21671,7 +22284,7 @@
 
   // ---------- emojis usados como ícone viram ícones de linha ----------
   // O emoji continua no texto (dentro do <desc> do ícone): quem lê textContent vê o mesmo de antes.
-  const EMOJI_ICONE = {"🖥": "monitor", "✓": "check", "✔": "check", "✗": "x", "✎": "pencil", "↪": "forward", "🛠": "wrench", "🔧": "wrench", "📞": "phone", "📊": "file-spreadsheet", "🗓": "calendar-check", "📅": "calendar", "🗺": "map", "🥛": "milk", "🧮": "calculator", "📐": "gauge", "⚙": "settings", "📤": "send", "📥": "file-up", "⬇": "download", "📄": "file-text", "📍": "map-pin", "🔍": "search", "🐄": "tag", "💉": "syringe", "🔬": "microscope", "🔒": "lock", "🧪": "flask-conical", "🌀": "fan", "💧": "droplets", "🌡": "thermometer", "🛏": "bed-double", "💬": "message-circle", "⏳": "hourglass", "🔗": "link", "🎉": "party-popper", "👤": "user", "🥩": "beef", "🍼": "baby", "⏸": "pause", "⏱": "timer", "❄": "snowflake", "🔁": "repeat", "🚫": "ban", "🏆": "trophy", "🏅": "award", "📲": "share-2", "💾": "save", "⚠": "triangle-alert", "▲": "arrow-up", "▼": "arrow-down", "↑": "arrow-up", "↓": "arrow-down", "▾": "chevron-down", "⌄": "chevron-down", "⟳": "refresh-cw", "↻": "refresh-cw", "🛒": "shopping-cart", "▶": "play", "📷": "camera", "🖼": "image", "📸": "camera", "►": "play", "✅": "circle-check", "❌": "x", "⭐": "star", "📈": "trending-up", "📉": "trending-down", "🔔": "bell", "📝": "file-pen", "🏠": "house", "🚜": "tractor", "💰": "banknote", "📦": "package", "🧾": "receipt", "🕐": "clock", "⏰": "alarm-clock", "✏": "pencil", "ℹ": "info"};
+  const EMOJI_ICONE = {"🖥": "monitor", "✓": "check", "✔": "check", "✗": "x", "✎": "pencil", "↪": "forward", "🛡": "shield-check", "🛠": "wrench", "🔧": "wrench", "📞": "phone", "📊": "file-spreadsheet", "🗓": "calendar-check", "📅": "calendar", "🗺": "map", "🥛": "milk", "🧮": "calculator", "📐": "gauge", "⚙": "settings", "📤": "send", "📥": "file-up", "⬇": "download", "📄": "file-text", "📍": "map-pin", "🔍": "search", "🐄": "tag", "💉": "syringe", "🔬": "microscope", "🔒": "lock", "🧪": "flask-conical", "🌀": "fan", "💧": "droplets", "🌡": "thermometer", "🛏": "bed-double", "💬": "message-circle", "⏳": "hourglass", "🔗": "link", "🎉": "party-popper", "👤": "user", "🥩": "beef", "🍼": "baby", "⏸": "pause", "⏱": "timer", "❄": "snowflake", "🔁": "repeat", "🚫": "ban", "🏆": "trophy", "🏅": "award", "📲": "share-2", "💾": "save", "⚠": "triangle-alert", "▲": "arrow-up", "▼": "arrow-down", "↑": "arrow-up", "↓": "arrow-down", "▾": "chevron-down", "⌄": "chevron-down", "⟳": "refresh-cw", "↻": "refresh-cw", "🛒": "shopping-cart", "▶": "play", "📷": "camera", "🖼": "image", "📸": "camera", "►": "play", "✅": "circle-check", "❌": "x", "⭐": "star", "📈": "trending-up", "📉": "trending-down", "🔔": "bell", "📝": "file-pen", "🏠": "house", "🚜": "tractor", "💰": "banknote", "📦": "package", "🧾": "receipt", "🕐": "clock", "⏰": "alarm-clock", "✏": "pencil", "ℹ": "info"};
   const RE_EMOJI = new RegExp('(' + Object.keys(EMOJI_ICONE).map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')️?', 'gu');
   const SEM_ICONE = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'OPTION', 'SELECT', 'TITLE', 'INPUT', 'NOSCRIPT']);
   function iconizarTexto(no) {
@@ -21940,10 +22553,22 @@
       });
       if (n > l.length) { const d = document.createElement('div'); d.className = 'campo-dica'; d.textContent = 'Mostrando ' + l.length + ' de ' + n + '. Escreva mais para achar o resto.'; box.appendChild(d); }
     });
+    // o que foi escrito nas OS de mais de 90 dias não fica na memória
+    if (podeVer('visitas') && normalizarBusca(texto).trim().length > 2 && antigasNoResumo()) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'bloco-editar lista-mais'; b.textContent = 'Procurar também nas OS antigas';
+      b.addEventListener('click', async () => {
+        b.disabled = true; b.textContent = 'Procurando…';
+        if (!(await montarAntigas(antigaMaisVelha()))) avisar('Sem internet e sem cópia neste aparelho. Tente de novo quando voltar o sinal.');
+        if (!$('modal-busca').hidden) pintarBusca();
+      });
+      box.appendChild(b);
+    }
     if (!g.length) { const v = document.createElement('div'); v.className = 'picker-vazio'; v.textContent = texto.trim() ? 'Nada encontrado.' : 'Produtor, cidade ou linha, nº da OS ou da venda, peça…'; box.appendChild(v); }
   }
   function abrirBusca() {
     if (acesso.estado !== 'ativo') return;
+    if (!['ordens', 'painel', 'produtor'].includes(document.body.dataset.view)) soltarAntigas();
     $('bt-busca').value = '';
     pintarBusca();
     $('modal-busca').hidden = false;
@@ -22256,6 +22881,7 @@
     $('adm-demo-recriar').hidden = !DEMO_ATIVO;
   }
   function demoRecarregar(ligado) {
+    apagarLS(DEMO_COMO_KEY);
     try { if (ligado) localStorage.setItem(DEMO_CHAVE, '1'); else localStorage.removeItem(DEMO_CHAVE); } catch (e) {}
     demoPrep(ligado ? 'Abrindo o modo demonstração…' : 'Voltando aos dados reais…', 1, '');
     setTimeout(() => { try { location.reload(); } catch (e) {} }, 350);
@@ -24080,10 +24706,12 @@
     gravar('update', 'vendas/' + vid, { cancelada: true, canceladaEm: todayISO(), canceladaMotivo: motivo || numOS(os.numero) + ' cancelada', atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
   }
   function vendaAoApagarOS(id, os) {
+    if (!vendasOk) { comVendas(() => vendaAoApagarOS(id, os)); return; }
     const vid = idVendaDaOS(id, os), a = vendasTodas.find(x => x.id === vid);
     if (a && !a.cancelada && !a.arquivado) cancelarVendaDaOS(vid, os, numOS(os.numero) + ' apagada');
   }
   function vendaAposGravarOS(pid, id, os, mudancas) {
+    if (!vendasOk) { comVendas(() => vendaAposGravarOS(pid, id, os, mudancas)); return; }
     try {
       if (!os || os.vendaRemovida) return;
       const vid = idVendaDaOS(id, os), atual = vendasTodas.find(v => v.id === vid) || null;
@@ -24153,6 +24781,72 @@
       if (!apagando) gravar('update', 'vendas/' + id, { estoqueBaixa: novo });
     } catch (e) { extraErro(e); }
   }
+
+  // ---------- Garantias vencendo (Mais): equipamentos vendidos com a garantia acabando nos próximos 30 dias ----------
+  const GARANTIA_DIAS = 30;
+  async function garantiasVencendo() {
+    const hoje = todayISO(), ate = addDaysISO(hoje, GARANTIA_DIAS);
+    const pids = [...new Set(vendasTodas.filter(v => !v.cancelada && !v.arquivado && v.produtorId && (v.itens || []).some(i => i.equipamentoId)).map(v => v.produtorId))].filter(id => produtores.some(p => p.id === id));
+    const out = [];
+    for (let i = 0; i < pids.length; i += 8) {
+      await Promise.all(pids.slice(i, i + 8).map(async pid => {
+        const l = await lerColecao('produtores/' + pid + '/equipamentos');
+        l.forEach(e => { if (!e.arquivado && e.situacao !== 'desativado' && (e.vendaId || e.compradoEm) && e.garantiaAte >= hoje && e.garantiaAte <= ate) out.push({ pid, e }); });
+      }));
+    }
+    return out.sort((a, b) => a.e.garantiaAte.localeCompare(b.e.garantiaAte));
+  }
+  async function abrirGarantias() {
+    const box = $('gar-lista');
+    box.textContent = 'Procurando…';
+    $('modal-garantias').hidden = false;
+    let l = [];
+    try { await new Promise(r => comVendas(r)); l = await garantiasVencendo(); } catch (e) { extraErro(e); }
+    box.textContent = l.length ? '' : 'Nenhuma garantia acabando nos próximos 30 dias.';
+    l.forEach(({ pid, e }) => {
+      const it = document.createElement('div'), t = document.createElement('div'), b = document.createElement('button');
+      it.className = 'gar-item'; t.className = 'gar-item-txt'; t.innerHTML = '<b></b><span></span>';
+      t.querySelector('b').textContent = nomeProdutorPid(pid);
+      t.querySelector('span').textContent = [nomeEquip(e), subEquip(e), 'garantia até ' + fmtDate(e.garantiaAte) + ' (' + (diasAte(e.garantiaAte) ? plural(diasAte(e.garantiaAte), 'dia', 'dias') : 'hoje') + ')'].filter(Boolean).join(' · ');
+      it.appendChild(t);
+      if (podeLancar('visitas')) {
+        b.type = 'button'; b.className = 'os-acao primaria'; b.textContent = 'Agendar revisão'; b.setAttribute('aria-label', 'Agendar revisão de ' + nomeEquip(e) + ' de ' + nomeProdutorPid(pid));
+        b.addEventListener('click', () => {
+          $('modal-garantias').hidden = true;
+          abrirAgendar({ produtorId: pid, fixo: true, tipo: 'preventiva', categoria: categoriaDoEquip(e) || categoriaDaAtividade(e.atividade || 'leite'), motivo: 'Revisão antes de acabar a garantia: ' + [nomeEquip(e), e.marca, e.modelo].filter(Boolean).join(' '), origem: 'Garantia até ' + fmtDate(e.garantiaAte), voltar: 'mais' });
+        });
+        it.appendChild(b);
+      }
+      box.appendChild(it);
+    });
+  }
+  $('mais-garantias').addEventListener('click', abrirGarantias);
+  $('gar-fechar').addEventListener('click', () => { $('modal-garantias').hidden = true; });
+
+  // ---------- resumo do mês para o produtor: revisões, peças trocadas e próxima visita. Nenhum valor. ----------
+  function textoResumoMes(p, lista, mes) {
+    const doMes = lista.filter(o => !o.arquivado && osConcluida(o) && String(o.data || '').slice(0, 7) === mes).sort((a, b) => a.data.localeCompare(b.data));
+    const ehRev = o => tipoOS(o) === 'preventiva' || !!(o.revisao && revisaoTemAlgo(o.revisao.itens));
+    const revs = doMes.filter(ehRev), outras = doMes.filter(o => !ehRev(o)), pecas = new Map();
+    doMes.forEach(o => (o.pecas || []).forEach(x => { const n = String(x.descricao || x.produto || '').trim(), q = Number(x.qtd != null ? x.qtd : x.quantidade) || 0; if (n && q > 0) { const k = normalizarBusca(n), c = pecas.get(k) || { n, q: 0 }; c.q = r3(c.q + q); pecas.set(k, c); } }));
+    const hoje = todayISO(), prox = lista.filter(o => !o.arquivado && statusOS(o) === 'agendada' && o.agendadaPara >= hoje).sort((a, b) => a.agendadaPara.localeCompare(b.agendadaPara))[0];
+    const dm = d => fmtDate(d).slice(0, 5), L = ['Oi ' + primeiroNome(p.nome) + '! Resumo de ' + fmtMesLongo(mes) + ' na sua propriedade:', ''];
+    L.push('*Revisões:* ' + (revs.length ? revs.map(o => dm(o.data) + ' (' + (CAT_LABEL[o.categoria] || 'Ordenha') + ')').join(', ') : 'nenhuma neste mês'));
+    if (outras.length) L.push('*Outros atendimentos:* ' + outras.map(o => dm(o.data) + ' (' + (CAT_LABEL[o.categoria] || OS_TIPOS[tipoOS(o)]) + ')').join(', '));
+    L.push('*Peças trocadas:* ' + (pecas.size ? [...pecas.values()].map(x => numTxt(x.q) + ' ' + x.n).join(', ') : 'nenhuma neste mês'));
+    L.push('*Próxima visita:* ' + (prox ? fmtDate(prox.agendadaPara) + (prox.agendadaHora ? ' às ' + prox.agendadaHora : PERIODOS[prox.agendadaPeriodo] ? ' (' + PERIODOS[prox.agendadaPeriodo].toLowerCase() + ')' : '') : 'ainda sem data marcada'));
+    if (p.proximaRevisao && atividadesDoProdutor(p).includes('leite')) L.push('*Próxima revisão da ordenhadeira:* ' + fmtDate(p.proximaRevisao));
+    L.push('', 'Qualquer coisa me chama. — ' + assinaturaTecnico(viewerId));
+    return L.join('\n');
+  }
+  function pintarResumoMes() {
+    const p = produtorPorId(currentProdutorId);
+    if (p) $('rm-texto').value = textoResumoMes(p, visitas, $('rm-mes').value || mesAtualISO());
+  }
+  $('ficha-resumo-mes').addEventListener('click', () => { $('rm-mes').value = mesAtualISO(); $('rm-mes').max = mesAtualISO(); pintarResumoMes(); $('modal-resumo-mes').hidden = false; });
+  $('rm-mes').addEventListener('change', pintarResumoMes);
+  $('rm-fechar').addEventListener('click', () => { $('modal-resumo-mes').hidden = true; });
+  $('rm-enviar').addEventListener('click', () => { const p = produtorPorId(currentProdutorId); if (p) { mandarWhatsProdutor(p, $('rm-texto').value); $('modal-resumo-mes').hidden = true; } });
 
   // ---------- vínculo venda ↔ equipamento ----------
   function integAbrirEquipamento(pid, eid, voltar) {
@@ -24311,6 +25005,8 @@
     gravarLS(chaveEntrou(), Date.now());
     if (viewerId) gravar('set', 'acessos/' + viewerId, { em: Date.now() });
     demoComo = id;
+    entrouSozinho = true;
+    gravarLS(DEMO_COMO_KEY, id);
     recalcularAcesso();          // aplica as permissões do setor (Administrador e Produtor ficam com as reais)
     apFaixas();
     if (id === 'produtor') { apAbrirLoginProdutor(); return; }
@@ -24322,6 +25018,7 @@
     if (currentProdutorId) closeProdutorDetail();
     document.querySelectorAll('.modal-backdrop').forEach(m => { if (m.id !== 'dialogo') m.hidden = true; });
     demoComo = null;
+    apagarLS(DEMO_COMO_KEY);
     recalcularAcesso();
     showView('entrada');
     apFaixas();
@@ -24746,7 +25443,7 @@
   }
   function tvDados() {
     const hoje = todayISO(), pm = painelManut(), todas = osVisiveis();
-    const atrasadas = pm.atrasadas.filter(o => tvTecOk(o.tecnicoId));
+    const atrasadas = pm.esquecidas.concat(pm.atrasadas).filter(o => tvTecOk(o.tecnicoId));   // na TV continuam todas
     const feitasHoje = todas.filter(o => osConcluida(o) && o.data === hoje && tvTecOk(o.tecnicoId));
     const hojeTodas = pm.hoje.filter(o => tvTecOk(o.tecnicoId)).concat(feitasHoje);
     const chamados = pm.chamados.filter(o => tvTecOk(o.tecnicoId));

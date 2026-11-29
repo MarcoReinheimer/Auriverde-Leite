@@ -18,7 +18,7 @@ test('copia a fila e o espelho do localStorage uma vez só, sem perder nem dupli
   for (let vez = 0; vez < 3; vez++) {
     await app.goto('/'); await pronto(app);
     expect(await naGuarda(app)).toEqual([['anotacoes/a1', 1], ['anotacoes/a2', 2], ['anotacoes/a3', 3]]);
-    expect(await app.evaluate(() => [lerEspelho('auriverde_espelho_vendas', []).length, localStorage.getItem('auriverde_fila_envio'), localStorage.getItem('auriverde_espelho_vendas'), localStorage.getItem('auriverde_rota')]))
+    expect(await app.evaluate(async () => [(await garantirEspelho('vendas'), lerEspelho('auriverde_espelho_vendas', []).length), localStorage.getItem('auriverde_fila_envio'), localStorage.getItem('auriverde_espelho_vendas'), localStorage.getItem('auriverde_rota')]))
       .toEqual([1, null, null, '{"data":"x"}']);
     // a mesma fila de novo no localStorage (a cópia parou no meio, ou uma versão antiga rodou): não duplica
     await app.evaluate(() => localStorage.setItem('auriverde_fila_envio', JSON.stringify([{ id: 'op2', tipo: 'set', caminho: 'anotacoes/a2', dados: { v: 2 }, em: 2 }])));

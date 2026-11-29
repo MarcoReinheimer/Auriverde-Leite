@@ -17,9 +17,6 @@ test('etiqueta nova é ligada ao equipamento', async ({ app }) => {
   await entrarDemo(app);
   const o = await ordenha(app);
   await app.goto('/?q=AV0037');
-  await app.locator('[data-como=admin]').waitFor();
-  await expect(app.locator('#modal-etiqueta')).toBeHidden();
-  await app.locator('[data-como=admin]').click();
   await expect(app.locator('#etq-titulo')).toHaveText('Etiqueta nova AV-0037: de qual produtor e equipamento?', { timeout: 15000 });
   expect(app.url()).not.toContain('q=');
   await expect(app.locator('#etq-ligar')).toBeDisabled();
@@ -66,7 +63,6 @@ test('etiqueta ligada abre o equipamento, com a revisão igual ao adesivo', asyn
   const o = await ordenha(app);
   await app.evaluate(o => gravar('set', 'etiquetas/AV-0012', { produtorId: o.pid, equipamentoId: o.eid, ligadaPor: 'x', ligadaEm: 1 }), o);
   await app.goto('/?q=av0012');
-  await app.locator('[data-como=admin]').click();
   await expect(app.locator('#modal-equip-ver')).toBeVisible({ timeout: 15000 });
   expect(await app.evaluate(() => eqVerId)).toBe(o.eid);
   await expect(app.locator('#eqv-dados')).toContainText('AV-0012');
