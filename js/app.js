@@ -3026,7 +3026,10 @@
       const o = document.createElement('option'); o.value = n; dl.appendChild(o);
     });
   }
+  // a atividade da venda ou do orçamento aberto no formulário (nova: a que veio da Venda rápida, se veio)
+  var formAtividade = null;
   function abrirFormVenda(venda, opcoes = {}) {
+    formAtividade = venda ? atividadeDe(venda) : (ATIV[opcoes.atividade] ? opcoes.atividade : null);
     formModo = 'venda'; orcEditandoId = null; vendaFormSalva = false; formAberto = true;
     formOrigem = opcoes.origem || 'manual';
     $('venda-saiu-estoque').checked = !!(venda && venda.saiuEstoque);
@@ -3175,7 +3178,7 @@
     q('.it-preco').addEventListener('blur', e => { if (it.precoUnit) e.target.value = fmtMoedaCampo(it.precoUnit); });
     q('.it-recalc').addEventListener('click', () => { it.precoManual = false; atualizar(); });
     // catálogo único: produto, marca, origem e custo da tabela; o preço sai pela fórmula da margem
-    q('.it-catalogo').addEventListener('click', () => abrirCatalogo({ onde: 'venda', aoEscolher: c => {
+    q('.it-catalogo').addEventListener('click', () => abrirCatalogo({ onde: 'venda', atividade: formAtividade, aoEscolher: c => {
       if (c.avulsa) { if (c.texto) { it.produto = c.texto; q('.it-produto').value = it.produto; } return; }
       it.produto = nomeItemCatalogo(c);
       it.pecaId = c.pecaId || null; it.catId = c.id; it.codigo = c.codigo || ''; it.categoria = c.categoria || 'outros'; it.marcaNome = c.marca || '';
@@ -3283,7 +3286,7 @@
       gravar('update', 'vendas/' + id, { ...registro, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
     } else {
       id = novoId();
-      Object.assign(registro, { criadoPor: viewerId || null, criadoEm: Date.now(), comissaoRecebida: false, comissaoRecebidaEm: null });
+      Object.assign(registro, { criadoPor: viewerId || null, criadoEm: Date.now(), comissaoRecebida: false, comissaoRecebidaEm: null, ...(formAtividade ? { atividade: formAtividade } : {}) });
       gravar('set', 'vendas/' + id, registro);
     }
     registrarAtividade(editandoVendaId ? 'editou' : 'criou', 'venda', id, (p ? p.nome : '') + ' · ' + fmt(registro.valorTotal));
@@ -10652,7 +10655,7 @@
   // "+ Adicionar peça": o catálogo único, com as sugestões do checklist e a marca da ordenhadeira do produtor
   function abrirCatalogoOS() {
     const eq = (equipPid === currentProdutorId ? equipamentos : []).find(e => e.tipo === 'ordenhadeira' && String(e.marca || '').trim());
-    abrirCatalogo({ onde: 'os', checklist: novaVisitaCategoria === 'ordenha' ? readRevisaoItens() : null, marcaEquip: eq ? eq.marca : '', aoEscolher: x => {
+    abrirCatalogo({ onde: 'os', atividade: atividadeDaCategoria(novaVisitaCategoria), checklist: novaVisitaCategoria === 'ordenha' ? readRevisaoItens() : null, marcaEquip: eq ? eq.marca : '', aoEscolher: x => {
       if (x.avulsa) {
         osPecas.push({ pecaId: null, catId: null, codigo: '', descricao: x.texto || '', unidade: 'un', marcaId: '', marcaNome: '', categoria: categoriaPorPalavra(x.texto), origem: 'dentro',
           aliquota: aliquotaDaOrigem('dentro'), qtd: 1, custoUnit: 0, margem: Number(config.margemPadrao), precoUnit: 0, precoManual: false, valor: 0, valorManual: false, avulsa: true, tipoItem: 'produto' });
@@ -12163,7 +12166,7 @@
     renderAnotar();
     const foco = focoManutencao();
     document.body.classList.toggle('foco-manut', foco);
-    $('home-manut').hidden = !foco;
+    $('home-manut').hidden = $('home-manut-resto').hidden = !foco;
     if (!foco || $('view-home').hidden) return;
     const pm = painelManut(true);
     // cada lista mostra só as primeiras; "Ver mais" abre as Ordens já filtradas
@@ -12188,11 +12191,8 @@
     // o que é de hoje: aberto, e some quando está vazio
     $('hm-sec-atrasadas').hidden = !pinta('hm-atrasadas', pm.atrasadas, 3, { status: 'atrasadas' });
     $('hm-sec-hoje').hidden = !pinta('hm-hoje', ordemHoje(pm.hoje), 5, { periodo: 'hoje' }, acoesHoje);
-    // chamados sem data ficam junto das anotações, na lista única "Para agendar"
-    pinta('hm-chamados', pm.chamados, 5, { status: 'aberta' }, acoesChamadoHome);
-    $('hm-sec-chamados').hidden = true;
-    pintarParaAgendar();
-    $('hm-tudo-certo').hidden = !!(pm.atrasadas.length || pm.hoje.length || pm.chamados.length);
+    // os chamados sem data ficam junto das anotações, na lista única "Para agendar" (renderListaAnotacoes)
+    $('hm-tudo-certo').hidden = !!(pm.atrasadas.length || pm.hoje.length);
     // o resto: recolhido, com o número no título; some quando é zero
     $('hm-sec-semana').hidden = !pinta('hm-semana', pm.semana, 8, {});
     $('hm-semana-n').textContent = String(pm.semana.length);
@@ -12246,7 +12246,7 @@
     $('hm-k-cham-sub').textContent = urg ? plural(urg, 'urgente', 'urgentes') : 'para agendar';
   }
   document.querySelectorAll('.hm-kpis .rh-tile').forEach(t => t.addEventListener('click', () => {
-    const alvo = { hoje: 'hm-sec-hoje', semana: 'hm-sec-semana', atrasadas: 'hm-sec-atrasadas', chamados: 'hm-sec-chamados' }[t.dataset.ir];
+    const alvo = { hoje: 'hm-sec-hoje', semana: 'hm-sec-semana', atrasadas: 'hm-sec-atrasadas', chamados: 'an-lista-card' }[t.dataset.ir];
     const el = $(alvo);
     if (el && !el.hidden) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     else { osFiltro.status = t.dataset.ir === 'chamados' ? 'aberta' : t.dataset.ir === 'atrasadas' ? 'atrasadas' : 'ativas'; abrirOrdens(true); }
@@ -12778,17 +12778,6 @@
     if (currentProdutorId) abrirAgendar({ produtorId: currentProdutorId, fixo: true, voltar: fichaVoltarPara });
   });
   // botão "Agendar" embaixo do cartão do chamado (Início → Chamados aguardando agendamento)
-  function acoesChamadoHome(box, o) {
-    if (!podeLancar('visitas')) return;
-    const d = document.createElement('div');
-    d.className = 'os-card-acoes';
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'os-acao primaria'; b.textContent = '📅 Agendar';
-    b.setAttribute('aria-label', 'Agendar o chamado de ' + (o.produtorNome || ''));
-    b.addEventListener('click', () => agendarChamado(o, o.produtorId, 'home'));
-    d.appendChild(b);
-    box.appendChild(d);
-  }
   // horário do evento na agenda: hora marcada (1h30), manhã (8h às 12h), tarde (13h30 às 17h30) ou o dia inteiro
   function turnoDoEvento(o) {
     const h = horaDaOS(o) || (horaValida(o.horaInicio) ? o.horaInicio : '');
@@ -13135,44 +13124,86 @@
   })();
 
   // ---------- lista "Para agendar" ----------
-  // "Para agendar": anotações + chamados sem data (os chamados vêm do Início da Manutenção)
-  function pintarParaAgendar() {
-    const card = $('an-lista-card');
-    if (!card) return;
-    const slot = $('an-chamados-slot'), ch = $('hm-chamados');
-    if (ch && slot && ch.parentNode !== slot) slot.appendChild(ch);
-    const nAn = podeAnotar() ? anotacoesAbertas().filter(daAtividade).length : 0;
-    let nCh = 0;
-    try { nCh = focoManutencao() ? painelManut(true).chamados.length : 0; } catch (e) {}
-    card.hidden = !(nAn + nCh);
-    $('an-lista-n').textContent = String(nAn + nCh);
+  // "Para agendar": chamados sem data + anotações. No Início, só os 3 mais urgentes; "Ver todos" mostra o resto
+  // e, separadas, as anotações com mais de 15 dias ("Antigas").
+  const AN_NO_INICIO = 3, AN_DIAS_ANTIGA = 15;
+  var anVerTodos = false;
+  function paraAgendar() {
+    const itens = [], antigas = [];
+    if (focoManutencao()) painelManut(true).chamados.forEach(o => itens.push({ o, ordem: o.urgencia === 'urgente' ? 0 : 2 }));
+    const corte = Date.now() - AN_DIAS_ANTIGA * 86400000;
+    if (podeAnotar()) anotacoesAbertas().filter(daAtividade).forEach(an => {
+      const r = interpretarAnotacao(an.texto, an.criadoEm ? isoDeData(new Date(an.criadoEm)) : todayISO());
+      const it = { an, r, ordem: r.urgente ? 1 : 3 };
+      (an.criadoEm && an.criadoEm < corte ? antigas : itens).push(it);
+    });
+    // urgentes primeiro; chamado mais antigo na frente; anotação com dia marcado antes das outras
+    const dia = x => (x.r && x.r.data) || '9999';
+    itens.sort((a, b) => a.ordem - b.ordem || (a.o && b.o ? (a.o.criadoEm || 0) - (b.o.criadoEm || 0) : a.an && b.an ? dia(a).localeCompare(dia(b)) || (b.an.criadoEm || 0) - (a.an.criadoEm || 0) : 0));
+    return { itens, antigas };
+  }
+  function descartarAnotacao(an) { return gravar('update', 'anotacoes/' + an.id, { situacao: 'descartada', descartadaEm: Date.now(), descartadaPor: viewerId || null }); }
+  function linhaParaAgendar({ o, an, r, ordem }) {
+    const it = document.createElement('div');
+    it.className = 'an-item';
+    it.innerHTML = '<div class="an-item-corpo"><div class="an-item-txt"></div><div class="an-item-sub"></div></div><div class="an-item-acoes"></div>';
+    const corpo = it.querySelector('.an-item-corpo'), txt = it.querySelector('.an-item-txt'), sub = it.querySelector('.an-item-sub'), ac = it.querySelector('.an-item-acoes');
+    const botao = (t, fn, rotulo, primaria) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'os-acao an-mini' + (primaria ? ' primaria' : ''); b.textContent = t; b.setAttribute('aria-label', rotulo);
+      b.addEventListener('click', fn); ac.appendChild(b);
+    };
+    if (ordem < 2) { const u = document.createElement('span'); u.className = 'os-urg'; u.textContent = 'Urgente'; corpo.prepend(u); }
+    if (o) {
+      txt.textContent = o.produtorNome || 'Produtor';
+      sub.textContent = [o.motivo || o.defeito || OS_TIPOS[tipoOS(o)], numOS(o.numero)].filter(Boolean).join(' · ');
+      corpo.setAttribute('role', 'button'); corpo.tabIndex = 0;
+      corpo.addEventListener('click', () => abrirOSDoIndice(o, 'home'));
+      corpo.addEventListener('keydown', e => { if (e.key === 'Enter') abrirOSDoIndice(o, 'home'); });
+      if (podeLancar('visitas')) botao('Agendar', () => agendarChamado(o, o.produtorId, 'home'), 'Agendar o chamado de ' + (o.produtorNome || ''), true);
+      return it;
+    }
+    const p = r.produtorId ? produtorPorId(r.produtorId) : null;
+    txt.textContent = an.texto;
+    sub.textContent = [p ? p.nome : '', r.data ? DIAS_CURTO[diaSemanaISO(r.data)].toLowerCase() + ' ' + ddmmISO(r.data) : '', an.criadoEm ? 'anotada ' + quandoTxt(an.criadoEm) : ''].filter(Boolean).join(' · ');
+    botao('Agendar', () => abrirAgendarDaAnotacao({ ...r, data: r.data && r.data >= todayISO() ? r.data : '' }, an.id), 'Agendar: ' + an.texto, true);
+    botao('Descartar', async () => {
+      if (await confirmar('Descartar esta anotação?\n\n"' + an.texto + '"', 'Descartar')) descartarAnotacao(an);
+    }, 'Descartar: ' + an.texto);
+    return it;
   }
   function renderListaAnotacoes() {
     const card = $('an-lista-card');
     if (!card) return;
-    const l = podeAnotar() ? anotacoesAbertas().filter(daAtividade) : [];
-    pintarParaAgendar();
+    let d = { itens: [], antigas: [] };
+    try { d = paraAgendar(); } catch (e) { extraErro(e); }
+    const total = d.itens.length + d.antigas.length;
+    card.hidden = !total;
+    $('an-lista-n').textContent = String(total);
     const box = $('an-lista');
     box.innerHTML = '';
-    l.forEach(an => {
-      const r = interpretarAnotacao(an.texto, an.criadoEm ? isoDeData(new Date(an.criadoEm)) : todayISO());
-      const p = r.produtorId ? produtorPorId(r.produtorId) : null;
-      const it = document.createElement('div');
-      it.className = 'an-item';
-      it.innerHTML = '<div class="an-item-txt"></div><div class="an-item-sub"></div><div class="an-item-acoes"></div>';
-      it.querySelector('.an-item-txt').textContent = an.texto;
-      it.querySelector('.an-item-sub').textContent = [p ? p.nome : '', r.data ? DIAS_CURTO[diaSemanaISO(r.data)].toLowerCase() + ' ' + ddmmISO(r.data) : '', an.criadoEm ? 'anotada ' + quandoTxt(an.criadoEm) : ''].filter(Boolean).join(' · ');
-      const ac = it.querySelector('.an-item-acoes');
-      const b1 = document.createElement('button'); b1.type = 'button'; b1.className = 'os-acao primaria'; b1.textContent = '📅 Agendar';
-      b1.addEventListener('click', () => abrirAgendarDaAnotacao({ ...r, data: r.data && r.data >= todayISO() ? r.data : '' }, an.id));
-      const b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'os-acao'; b2.textContent = 'Descartar';
-      b2.addEventListener('click', async () => {
-        if (!(await confirmar('Descartar esta anotação?\n\n"' + an.texto + '"', 'Descartar'))) return;
-        gravar('update', 'anotacoes/' + an.id, { situacao: 'descartada', descartadaEm: Date.now(), descartadaPor: viewerId || null });
+    d.itens.slice(0, anVerTodos ? d.itens.length : AN_NO_INICIO).forEach(x => box.appendChild(linhaParaAgendar(x)));
+    if (anVerTodos && d.antigas.length) {
+      const cab = document.createElement('div');
+      cab.className = 'an-antigas';
+      cab.innerHTML = '<div class="section-label"></div><button type="button" class="bloco-editar">Descartar todas as antigas</button>';
+      cab.querySelector('.section-label').textContent = 'Antigas (' + d.antigas.length + ')';
+      cab.querySelector('button').addEventListener('click', async () => {
+        const n = d.antigas.length;
+        if (!(await confirmar('Descartar ' + plural(n, 'anotação antiga', 'anotações antigas') + ' (mais de ' + AN_DIAS_ANTIGA + ' dias)?', 'Descartar todas'))) return;
+        d.antigas.forEach(x => descartarAnotacao(x.an));
+        avisoRapido(plural(n, 'anotação antiga descartada', 'anotações antigas descartadas') + '.');
       });
-      ac.appendChild(b1); ac.appendChild(b2);
-      box.appendChild(it);
-    });
+      box.appendChild(cab);
+      d.antigas.forEach(x => box.appendChild(linhaParaAgendar(x)));
+    }
+    if (total > Math.min(AN_NO_INICIO, d.itens.length)) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'bloco-editar an-ver'; b.textContent = anVerTodos ? 'Ver menos' : 'Ver todos (' + total + ')';
+      b.setAttribute('aria-expanded', anVerTodos ? 'true' : 'false');
+      b.addEventListener('click', () => { anVerTodos = !anVerTodos; renderListaAnotacoes(); });
+      box.appendChild(b);
+    }
   }
   function isoDeData(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
@@ -13768,7 +13799,7 @@
     const o = vr;
     vr = null;
     $('modal-vr').hidden = true;
-    abrirFormVenda(null, { origem: o.origem, produtorId: o.pid, itens: o.itens.map(i => { const { avulsaRapida, ...resto } = i; return { ...resto }; }),
+    abrirFormVenda(null, { origem: o.origem, produtorId: o.pid, atividade: o.ativ ? o.ativ.get() : null, itens: o.itens.map(i => { const { avulsaRapida, ...resto } = i; return { ...resto }; }),
       voltarPara: o.voltar === 'produtor' && currentProdutorId ? 'produtor' : 'vendas' });
   });
   $('vr-cancelar').addEventListener('click', () => { vr = null; $('modal-vr').hidden = true; });
@@ -13834,7 +13865,7 @@
     });
     const add = document.createElement('button');
     add.type = 'button'; add.className = 'bloco-editar lvr-add'; add.textContent = '+ Peça do catálogo';
-    add.addEventListener('click', () => abrirCatalogo({ onde: 'levar', titulo: 'Peça para levar', aoEscolher: x => {
+    add.addEventListener('click', () => abrirCatalogo({ onde: 'levar', titulo: 'Peça para levar', atividade: atividadeDaCategoria(box.id === 'ag-levar' ? ag && ag.categoria : novaVisitaCategoria), aoEscolher: x => {
       if (x.avulsa) {
         if (x.texto) { lista.push({ pecaId: null, catId: null, descricao: x.texto.trim(), qtd: 1 }); pintarEditorLevar(box, lista); }
         return;
@@ -13959,11 +13990,14 @@
     $('lv-total').textContent = fmt(total);
     // o catálogo: categoria, abas de tipo e a lista com − / +
     const texto = $('lv-busca').value.trim();
-    const achados = buscarCatalogo({ texto });
+    // com OS: as peças da atividade dela (a busca acha todas)
+    const ativLv = lv.os && !texto ? atividadeDe(lv.os) : null;
+    if (lv.cat && !catCache.itens.some(x => x.categoria === lv.cat && itemNaAtividade(x, ativLv))) lv.cat = '';
+    const achados = buscarCatalogo({ texto, atividade: ativLv });
     const chips = $('lv-cats');
     chips.innerHTML = '';
     [['', 'Todas']].concat(Object.entries(CATEGORIAS)).forEach(([k, nome]) => {
-      if (k && !catCache.itens.some(x => x.categoria === k)) return;
+      if (k && !catCache.itens.some(x => x.categoria === k && itemNaAtividade(x, ativLv))) return;
       const n = k ? achados.filter(x => x.categoria === k).length : achados.length;
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'flt-chip' + (lv.cat === k ? ' on' : '');
@@ -13972,7 +14006,7 @@
       b.addEventListener('click', () => { lv.cat = k; gravarAbaCat('levei', lv.cat, lv.tipo); pintarLevei(); });
       chips.appendChild(b);
     });
-    const lista = buscarCatalogo({ texto, categoria: lv.cat });
+    const lista = buscarCatalogo({ texto, categoria: lv.cat, atividade: ativLv });
     const box = $('lv-lista');
     box.innerHTML = '';
     const linha = x => {
@@ -14000,7 +14034,7 @@
       $('lv-tipos').hidden = true;
       mostrados = gruposPorTipo(box, lista, lv.cat, CAT_MAX, linha);
     } else {
-      const mu = maisUsadasCatalogo().filter(x => !lv.cat || x.categoria === lv.cat);
+      const mu = maisUsadasCatalogo().filter(x => (!lv.cat || x.categoria === lv.cat) && itemNaAtividade(x, ativLv));
       lv.tipo = pintarAbasTipo($('lv-tipos'), lista, lv.cat, lv.tipo, mu.length, k => { lv.tipo = k; gravarAbaCat('levei', lv.cat, lv.tipo); pintarLevei(); $('lv-lista').scrollTop = 0; });
       const l = lv.tipo === CT_MU ? mu : lista.filter(x => x.tipo === lv.tipo);
       total2 = l.length;
@@ -14921,7 +14955,7 @@
         custoTotal: r2(tot.custo), valorTotal: r2(tot.venda), lucro: r2(tot.lucro), margem: Math.round(tot.margem * 10000) / 10000,
         comissaoPct: pct, comissaoBase: base, comissaoValor: r2(calcComissao(tot, pct, base)),
         origem: 'orcamento', orcamentoId: o.id, orcamentoNumero: o.numero || null,
-        criadoPor: autor, criadoEm: Date.now(), comissaoRecebida: false, comissaoRecebidaEm: null
+        criadoPor: autor, criadoEm: Date.now(), comissaoRecebida: false, comissaoRecebidaEm: null, ...(ATIV[o.atividade] ? { atividade: o.atividade } : {})
       };
       const integ = await integAntesDeGravar(registro, null);
       gravar('set', 'vendas/' + vid, registro);
@@ -16052,7 +16086,7 @@
       chips.appendChild(b);
     });
     // marcas: só as da categoria escolhida
-    const marcas = [...new Set(catCache.itens.filter(x => !ctCat || x.categoria === ctCat).map(x => x.marca).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const marcas = [...new Set(catCache.itens.filter(x => (!ctCat || x.categoria === ctCat) && itemNaAtividade(x, ctAtiv())).map(x => x.marca).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     if (!marcas.includes(ctMarca)) ctMarca = '';
     const sel = $('ct-marca');
     sel.innerHTML = '';
@@ -16074,7 +16108,7 @@
       mostrados = gruposPorTipo(box, lista, ctCat, CAT_MAX, linhaCatalogo);
     } else {
       // 2ª linha: abas de tipo ("Mais usadas" primeiro); a lista em ordem alfabética dentro da aba
-      const filtro = x => (!ctCat || x.categoria === ctCat) && (!ctMarca || x.marca === ctMarca);
+      const filtro = x => (!ctCat || x.categoria === ctCat) && (!ctMarca || x.marca === ctMarca) && itemNaAtividade(x, ctAtiv());
       const sug = ctOpts.onde === 'os' ? sugeridasChecklist(ctOpts.checklist, ctOpts.marcaEquip).filter(filtro) : [];
       const mu = maisUsadasCatalogo().filter(filtro).filter(x => !sug.includes(x));
       ctTipo = pintarAbasTipo($('ct-tipos'), lista, ctCat, ctTipo, sug.length + mu.length, k => { ctTipo = k; gravarAbaCat(ctOnde(), ctCat, ctTipo); renderCatalogo(); $('ct-lista').scrollTop = 0; });
@@ -20480,6 +20514,18 @@
       if (!$('topo').hidden && topoVoltarAlvo) { topoVoltarAlvo.click(); rearmar(); return; }
       if (telaAtual() !== 'home') { const t = document.querySelector('.tab[data-tab="home"]'); if (t) t.click(); else showView('home'); return; }
     });
+    // a janela aberta por último fica sempre por cima das outras (catálogo aberto de dentro da venda, da OS…).
+    // A caixinha de perguntas (#dialogo) fica acima de todas, pelo CSS.
+    const pilha = [];
+    const empilhar = new MutationObserver(ms => {
+      ms.forEach(({ target: m }) => {
+        const i = pilha.indexOf(m);
+        if (i >= 0) pilha.splice(i, 1);
+        if (m.hidden) m.style.zIndex = ''; else pilha.push(m);
+      });
+      pilha.forEach((m, i) => { m.style.zIndex = String(50 + Math.min(i, 20)); });
+    });
+    document.querySelectorAll('.modal-backdrop:not(#dialogo)').forEach(m => empilhar.observe(m, { attributes: true, attributeFilter: ['hidden'] }));
     // qualquer janela que abrir também ganha o "voltar" guardado
     document.querySelectorAll('.modal-backdrop, #foto-viewer').forEach(m =>
       new MutationObserver(() => { if (!m.hidden) armar(); }).observe(m, { attributes: true, attributeFilter: ['hidden'] }));

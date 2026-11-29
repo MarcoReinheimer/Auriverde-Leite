@@ -758,7 +758,7 @@
   .media-sub { font-size: 13px; color: var(--ink-soft); margin-top: 4px; }
 
   /* caixa de confirmação/aviso do próprio app (o navegador bloqueia confirm/alert dentro do Claude) */
-  .dialogo-backdrop { align-items: center; justify-content: center; padding: 24px; z-index: 60; }
+  .dialogo-backdrop { align-items: center; justify-content: center; padding: 24px; z-index: 75; }
   .dialogo-box {
     background: var(--surface); width: 100%; max-width: 340px; border-radius: 16px;
     padding: 20px; box-shadow: 0 10px 40px rgba(0,0,0,0.3);
@@ -2412,7 +2412,7 @@
   .ini-atalho-ico { width: 38px; height: 38px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
     background: color-mix(in srgb, var(--cor, var(--accent)) 13%, transparent); color: var(--cor, var(--accent-txt)); }
   .ini-atalho-ico .ic { width: 21px; height: 21px; }
-  body.foco-manut .hm-kpis, #home-manut .hm-kpis { display: none !important; }
+  body.foco-manut .hm-kpis, :is(#home-manut, #home-manut-resto) .hm-kpis { display: none !important; }
   .hm-outros { display: none; }
   /* indicadores do Início: são no máximo 3, sempre numa fileira (o id vence as regras de 2 x 2 mais abaixo) */
   #ini-kpis { grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); }
@@ -3036,23 +3036,23 @@
   #view-home .hm-aviso { padding: 10px 12px; border-radius: var(--raio-p); font-size: 14px; margin-bottom: var(--gap-bloco); }
 
   /* listas do dia: um bloco branco com o título pequeno e as OS em linhas */
-  #home-manut .hm-card:not(.hm-dobra) { padding: 0 var(--pad) !important; margin-bottom: var(--gap-bloco) !important; border: 1px solid var(--line) !important;
+  :is(#home-manut, #home-manut-resto) .hm-card:not(.hm-dobra) { padding: 0 var(--pad) !important; margin-bottom: var(--gap-bloco) !important; border: 1px solid var(--line) !important;
     border-radius: var(--raio) !important; box-shadow: none !important; background: var(--surface) !important; }
-  #home-manut .hm-card:not(.hm-dobra) > .section-label,
-  #home-manut .hm-card:not(.hm-dobra) > .bloco-topo { margin: 0 !important; padding: 12px 0 8px; }
-  #home-manut .hm-data { font-size: var(--fs-legenda); font-weight: 500; }
-  #home-manut .hm-tudo-certo { padding: 14px !important; font-size: 14px; }
+  :is(#home-manut, #home-manut-resto) .hm-card:not(.hm-dobra) > .section-label,
+  :is(#home-manut, #home-manut-resto) .hm-card:not(.hm-dobra) > .bloco-topo { margin: 0 !important; padding: 12px 0 8px; }
+  :is(#home-manut, #home-manut-resto) .hm-data { font-size: var(--fs-legenda); font-weight: 500; }
+  :is(#home-manut, #home-manut-resto) .hm-tudo-certo { padding: 14px !important; font-size: 14px; }
   #view-home .hm-card .bloco-editar { margin: 4px 0 12px !important; background: none !important; padding: 6px 0 !important; min-height: 0; }
 
   /* o resto do dia (Próximos 7 dias, revisões, componentes, encaminhamentos): linhas com o número e a seta */
-  #home-manut .hm-dobra { padding: 0 var(--pad) !important; margin-bottom: 8px !important; border: 1px solid var(--line) !important;
+  :is(#home-manut, #home-manut-resto) .hm-dobra { padding: 0 var(--pad) !important; margin-bottom: 8px !important; border: 1px solid var(--line) !important;
     border-radius: var(--raio) !important; box-shadow: none !important; background: var(--surface) !important; }
-  #home-manut .hm-dobra > summary { min-height: 50px; font-size: var(--fs-texto) !important; }
-  #home-manut .hm-dobra[open] { padding-bottom: 10px !important; }
-  #home-manut .hm-dobra[open] > summary { margin-bottom: 0 !important; }
-  #home-manut .hm-dobra .painel-item,
-  #home-manut .hm-dobra .pv-item,
-  #home-manut .hm-dobra .enc-card { margin: 0 !important; padding: 10px 0 !important; border: none !important; border-top: 1px solid var(--line) !important;
+  :is(#home-manut, #home-manut-resto) .hm-dobra > summary { min-height: 50px; font-size: var(--fs-texto) !important; }
+  :is(#home-manut, #home-manut-resto) .hm-dobra[open] { padding-bottom: 10px !important; }
+  :is(#home-manut, #home-manut-resto) .hm-dobra[open] > summary { margin-bottom: 0 !important; }
+  :is(#home-manut, #home-manut-resto) .hm-dobra .painel-item,
+  :is(#home-manut, #home-manut-resto) .hm-dobra .pv-item,
+  :is(#home-manut, #home-manut-resto) .hm-dobra .enc-card { margin: 0 !important; padding: 10px 0 !important; border: none !important; border-top: 1px solid var(--line) !important;
     border-radius: 0 !important; box-shadow: none !important; background: none !important; }
 
   /* ---------- OS em linha (Início, agenda e lista de OS) ----------
@@ -3416,11 +3416,20 @@
   .an-res-aviso { font-size: 13px; color: var(--ink-soft); margin-top: 8px; }
   .an-res-aviso[hidden] { display: none; }
   .an-res-botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-  .an-item { padding: 10px 0; border-top: 1px solid var(--line); }
+  .an-item { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
   .an-item:first-child { border-top: none; padding-top: 2px; }
-  .an-item-txt { font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+  .an-item-corpo { flex: 1; min-width: 0; }
+  .an-item-corpo[role="button"] { cursor: pointer; }
+  .an-item-corpo .os-urg { display: inline-block; margin-bottom: 2px; }
+  .an-item-txt { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
   .an-item-sub { font-size: 13px; color: var(--ink-soft); margin-top: 2px; }
-  .an-item-acoes { display: flex; gap: 8px; margin-top: 8px; }
+  .an-item-acoes { display: flex; gap: 6px; flex: none; }
+  .an-mini { min-height: 36px; padding: 6px 10px; font-size: 12.5px; white-space: nowrap; }
+  .an-ver { display: block; width: 100%; text-align: center; }
+  .an-antigas { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .an-antigas .section-label { margin: 0 !important; }
+  #view-home .hm-card .an-antigas .bloco-editar { margin: 0 !important; }
+  .an-antigas + .an-item { border-top: none; }
 
   /* Agenda no celular */
   .ac-intro { margin: -8px 0 12px; }
@@ -3755,8 +3764,8 @@
   @media (min-width: 1024px) and (min-device-width: 600px) and (min-device-height: 600px) {
     /* Início: mais largo, com os blocos do dia em 2 colunas */
     body[data-view="home"] .wrap { max-width: 1120px; }
-    #home-manut:not([hidden]) { columns: 2; column-gap: 12px; }
-    #home-manut > * { break-inside: avoid; }
+    :is(#home-manut, #home-manut-resto):not([hidden]) { columns: 2; column-gap: 12px; }
+    :is(#home-manut, #home-manut-resto) > * { break-inside: avoid; }
     body.lado-a-lado .wrap { display: grid; grid-template-columns: 380px minmax(0, 1fr); column-gap: 20px; align-items: start; max-width: 1240px; padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
     body.lado-a-lado .wrap > * { grid-column: 1 / -1; min-width: 0; }
     body.lado-a-lado .wrap > :is(#view-ordens, #view-produtores) { --lado-topo: calc(62px + env(safe-area-inset-top, 0px)); grid-column: 1; position: sticky; top: var(--lado-topo);
@@ -3846,4 +3855,4 @@
   /* modo escuro: a cor da atividade é clara, então o texto em cima dela é escuro */
   :root[data-theme="dark"] :is(.ativ-op.on, .ativ-op.on .ic, .ap-opcao.ap-ativ.on .ap-opcao-ico) { color: #0E1411; }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.ativ-op.on, .ativ-op.on .ic, .ap-opcao.ap-ativ.on .ap-opcao-ico) { color: #0E1411; } }
-  #home-manut .hm-card.hm-tudo-certo:not(.hm-dobra) { padding: 14px !important; }
+  :is(#home-manut, #home-manut-resto) .hm-card.hm-tudo-certo:not(.hm-dobra) { padding: 14px !important; }

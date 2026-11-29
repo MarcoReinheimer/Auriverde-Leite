@@ -206,7 +206,7 @@
   <!-- HOME -->
   <div id="view-home">
     <div class="ativ-bar ativ-bar-home" id="ativ-bar-home"></div>
-    <!-- Anotar (substitui o papel) e o que ficou para agendar -->
+    <!-- Anotar (substitui o papel) -->
     <div class="card an-card" id="an-card" hidden>
       <textarea id="an-texto" rows="1" placeholder="Anotar…" aria-label="Anotar" enterkeyhint="done" autocomplete="off" autocapitalize="sentences"></textarea>
       <div class="an-dica">Ex.: Valdir amanhã de manhã, resfriador não gela</div>
@@ -216,11 +216,6 @@
         <button type="button" class="btn-primary an-ok" id="an-ok">OK</button>
       </div>
       <div class="an-res" id="an-res" hidden></div>
-    </div>
-    <div class="card hm-card an-lista-card" id="an-lista-card" hidden>
-      <div class="section-label hm-tit atencao">Para agendar <span class="hm-n" id="an-lista-n"></span></div>
-      <div id="an-lista"></div>
-      <div id="an-chamados-slot"></div>
     </div>
     <div class="ini-kpis" id="ini-kpis" hidden></div>
     <div class="ini-atalhos" id="ini-atalhos" hidden></div>
@@ -239,20 +234,23 @@
       <!-- aviso que só aparece quando há problema -->
       <button type="button" class="hm-aviso so-leite" id="hm-aviso-limp" hidden><span id="hm-aviso-limp-txt"></span>›</button>
       <!-- o que é para hoje: aberto, e só aparece quando tem algo -->
-      <div class="card hm-card" id="hm-sec-atrasadas">
-        <div class="section-label hm-tit ruim">Atrasadas</div>
-        <div id="hm-atrasadas"></div>
-      </div>
       <div class="card hm-card" id="hm-sec-hoje">
         <div class="bloco-topo"><div class="section-label hm-tit">Hoje</div><span class="hm-data" id="hm-hoje-data"></span></div>
         <div id="hm-hoje"></div>
       </div>
-      <div class="card hm-card" id="hm-sec-chamados">
-        <div class="section-label hm-tit atencao">Chamados aguardando agendamento</div>
-        <div id="hm-chamados"></div>
+      <div class="card hm-card" id="hm-sec-atrasadas">
+        <div class="section-label hm-tit ruim">Atrasadas</div>
+        <div id="hm-atrasadas"></div>
       </div>
       <div class="card hm-card hm-tudo-certo" id="hm-tudo-certo" hidden>Nenhuma OS para hoje.</div>
-      <!-- o resto fica recolhido: o número aparece ao lado, toque para abrir -->
+    </div>
+    <!-- o que ficou para agendar: chamados sem data e anotações -->
+    <div class="card hm-card an-lista-card" id="an-lista-card" hidden>
+      <div class="section-label hm-tit atencao">Para agendar <span class="hm-n" id="an-lista-n"></span></div>
+      <div id="an-lista"></div>
+    </div>
+    <!-- o resto fica recolhido: o número aparece ao lado, toque para abrir -->
+    <div id="home-manut-resto" hidden>
       <details class="card hm-card hm-dobra" id="hm-sec-semana">
         <summary><span class="hm-dobra-tit">Próximos 7 dias</span><span class="hm-n" id="hm-semana-n"></span></summary>
         <div id="hm-semana"></div>
