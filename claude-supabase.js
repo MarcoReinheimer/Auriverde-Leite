@@ -44,6 +44,8 @@
     const code = e && e.code;
     let c = 'unavailable';
     if (code === '42501' || code === 'P0002' || code === '23505' || code === '22P02' || code === '23502' || /row-level security|permission denied/i.test(msg)) c = 'invalid_argument';
+    // o pedido foi sem o login (ele venceu e o sinal não deixou renovar): não é recusa, fica na fila até renovar
+    if (/permission denied for|jwt/i.test(msg) || /^PGRST30/.test(code || '')) c = 'unavailable';
     if (code === '54000' || /payload too large|request entity too large|413/i.test(msg)) c = 'quota_exceeded';
     const err = new Error(msg || c);
     err.code = c;
@@ -442,6 +444,19 @@
     });
   }
   const carregando = new Map();
+  // o que mudou enquanto a lista vinha do banco (gravado aqui ou por outra pessoa) vale por cima da lista
+  function anotarMexida(colecao, caminho, dados) {
+    if (!carregando.has(colecao) && !carregando.has(colecao + '|janela')) return;
+    const c = cacheDe(colecao);
+    (c.mexidos = c.mexidos || new Map()).set(caminho, dados);
+  }
+  function trocarCache(colecao, docs) {
+    const c = cacheDe(colecao);
+    (c.mexidos || new Map()).forEach((dados, caminho) => { if (dados === undefined) docs.delete(caminho); else docs.set(caminho, dados); });
+    c.docs = docs;
+    c.carregado = true;
+    avisar(colecao);
+  }
   function carregarColecao(colecao) {
     if (carregando.has(colecao)) return carregando.get(colecao);
     const p = (async () => {
@@ -452,11 +467,8 @@
         (linhas || []).forEach((l) => todos.set(l.path, l.dados));
         if (!linhas || linhas.length < pagina) break;
       }
-      const c = cacheDe(colecao);
-      c.docs = todos;
-      c.carregado = true;
-      avisar(colecao);
-    })().finally(() => carregando.delete(colecao));
+      trocarCache(colecao, todos);
+    })().finally(() => { carregando.delete(colecao); cacheDe(colecao).mexidos = null; });
     carregando.set(colecao, p);
     return p;
   }
@@ -475,12 +487,9 @@
     if (carregando.has(chave)) return carregando.get(chave);
     const p = (async () => {
       const linhas = await lerPaginas((q) => q.eq('colecao', colecao).or('dados->>data.gte.' + corte + ',dados->>data.is.null,dados->>data.eq.,dados->>status.in.' + ABERTAS));
-      const c = cacheDe(colecao);
-      c.docs = new Map(linhas.map((l) => [l.path, l.dados]));
-      c.carregado = true;
-      c.janela = corte;
-      avisar(colecao);
-    })().finally(() => carregando.delete(chave));
+      cacheDe(colecao).janela = corte;
+      trocarCache(colecao, new Map(linhas.map((l) => [l.path, l.dados])));
+    })().finally(() => { carregando.delete(chave); cacheDe(colecao).mexidos = null; });
     carregando.set(chave, p);
     return p;
   }
@@ -490,12 +499,14 @@
     const dados = linhas && linhas[0] ? linhas[0].dados : undefined;
     const c = cacheDe(colecaoDe(caminho));
     if (dados === undefined) c.docs.delete(caminho); else c.docs.set(caminho, dados);
+    anotarMexida(colecaoDe(caminho), caminho, dados);
     return dados;
   }
   function aplicarLocal(caminho, dados) {
     const colecao = colecaoDe(caminho);
     const c = cacheDe(colecao);
     if (dados === undefined) c.docs.delete(caminho); else c.docs.set(caminho, dados);
+    anotarMexida(colecao, caminho, dados);
     avisar(colecao);
   }
 

@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.29.5';
+  const APP_VERSAO = '2026.11.29.6';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -762,6 +762,14 @@
     return l;
   }
   function reentregar(colecao) { (entregadores[colecao] || []).slice().forEach(f => f()); }
+  // o que este aparelho acabou de enviar vale por cima da lista por alguns segundos; se nesse meio tempo chegou
+  // mudança de outra pessoa, mostra a dela quando esse prazo acabar (senão ficaria escondida até a próxima mudança)
+  const soltando = {};
+  function soltarRecentes(colecao) {
+    const ate = Math.max(0, ...recentes.filter(o => colecaoDe(o.caminho) === colecao).map(o => o.ate));
+    if (soltando[colecao] || ate < Date.now()) return;
+    soltando[colecao] = setTimeout(() => { delete soltando[colecao]; reentregar(colecao); soltarRecentes(colecao); }, ate - Date.now() + 60);
+  }
 
   // Assina uma coleção: entrega já o que há neste aparelho e depois cada mudança do banco.
   // aoReceber(lista, confiavel): confiavel = a lista já veio do banco (ou não há banco nesta visita).
@@ -782,6 +790,7 @@
           if (!recebeu) { recebeu = true; doBanco[colecao] = (doBanco[colecao] || 0) + 1; }
           espelhar(colecao);
           entregar();
+          soltarRecentes(colecao);
           // o banco respondeu de verdade: boa hora para mandar o que ficou na fila
           if (filaTravada && !(snap.metadata && snap.metadata.fromCache)) enviarFila();
         }, (err) => {
