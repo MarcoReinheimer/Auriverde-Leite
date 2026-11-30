@@ -134,7 +134,7 @@ async function diario() {
     if (!p || p.arquivado || p.situacao === 'inativo') continue;
     if (await jaEnviado('dia_' + pid + '_' + hoje)) continue; // no máximo 1 por dia
     const opcoes = [];
-    const visita = ordens.find((o) => o.produtorId === pid && o.status === 'agendada' && o.agendadaPara === amanha);
+    const visita = ordens.find((o) => o.tipo !== 'visitavenda' && o.produtorId === pid && o.status === 'agendada' && o.agendadaPara === amanha);
     if (visita) opcoes.push({ tipo: 'visita', chave: 'visita_' + visita.id, texto: 'Amanhã (' + ddmm(amanha) + ') tem visita do técnico na sua propriedade.' + RODAPE });
     const rev = p.proximaRevisao;
     if (rev && rev >= hoje && rev <= em7) opcoes.push({ tipo: 'revisao', chave: 'revisao_' + pid + '_' + rev, texto: 'Sua ordenhadeira está com a revisão marcada para ' + ddmm(rev) + '.' + RODAPE });
@@ -217,7 +217,7 @@ async function lembretes() {
   produtores.forEach((p) => { prodPorId[p.id] = p; });
   const ultimaPorProd = {};
   ordens.forEach((o) => {
-    if (o.status !== 'concluida' && o.status !== 'andamento') return;
+    if (o.tipo === 'visitavenda' || (o.status !== 'concluida' && o.status !== 'andamento')) return;
     const u = ultimaPorProd[o.produtorId];
     if (!u || String(o.data || '') > String(u.data || '')) ultimaPorProd[o.produtorId] = o;
   });
@@ -242,7 +242,7 @@ async function lembretes() {
         const falta = minutosDe(o.agendadaHora) - agora.min;
         if (falta <= 0 || falta > 60) continue;
         await mandar('hora_' + o.id + '_' + hoje + '_' + o.agendadaHora.replace(':', ''),
-          { titulo: 'Visita às ' + horaFala(o.agendadaHora), texto: 'Daqui 1 hora: ' + nomeDe(o) + ' · ' + (CATEGORIA[o.categoria] || 'OS'), tela: 'os:' + o.produtorId + ':' + o.id, tag: 'hora-' + o.id }, 2 * 3600);
+          { titulo: 'Visita às ' + horaFala(o.agendadaHora), texto: 'Daqui 1 hora: ' + nomeDe(o) + ' · ' + (o.tipo === 'visitavenda' ? 'Visita de venda' : CATEGORIA[o.categoria] || 'OS'), tela: 'os:' + o.produtorId + ':' + o.id, tag: 'hora-' + o.id }, 2 * 3600);
       }
     }
     // 2. às 19h: as visitas de amanhã e o que levar
@@ -261,7 +261,7 @@ async function lembretes() {
       const ids = new Set(meus.map((p) => p.id));
       const visitas = ordens.filter((o) => (o.status === 'agendada' || o.status === 'andamento') && o.agendadaPara === hoje && (admin || o.tecnicoId === uid)).length;
       const revisoes = meus.filter((p) => p.proximaRevisao && p.proximaRevisao >= hoje && p.proximaRevisao <= fimSemana).length;
-      const chamados = ordens.filter((o) => o.status === 'aberta' && !o.agendadaPara && (admin || o.tecnicoId === uid || ids.has(o.produtorId))).length;
+      const chamados = ordens.filter((o) => o.tipo !== 'visitavenda' && o.status === 'aberta' && !o.agendadaPara && (admin || o.tecnicoId === uid || ids.has(o.produtorId))).length;
       const partes = [];
       if (visitas) partes.push(plural(visitas, 'visita', 'visitas'));
       if (revisoes) partes.push(plural(revisoes, 'revisão vencendo esta semana', 'revisões vencendo esta semana'));

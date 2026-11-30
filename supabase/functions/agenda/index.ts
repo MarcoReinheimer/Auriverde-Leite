@@ -113,7 +113,8 @@ function levar(o: Record<string, any>) {
 
 function evento(o: Record<string, any>, p: Record<string, any> | undefined, agora: number) {
   const nome = (p && p.nome) || o.produtorNome || 'Produtor';
-  const cat = CAT[o.categoria] || 'OS';
+  const venda = o.tipo === 'visitavenda';
+  const cat = venda ? 'Visita de venda' : CAT[o.categoria] || 'OS';
   const L = ['BEGIN:VEVENT', 'UID:' + String(o.id).replace(/[^\w.-]/g, '') + '@ordenha360', 'DTSTAMP:' + carimbo(agora)];
   if (o.atualizadoEm || o.criadoEm) L.push('LAST-MODIFIED:' + carimbo(Number(o.atualizadoEm || o.criadoEm)));
   const dia = o.agendadaPara as string;
@@ -132,7 +133,7 @@ function evento(o: Record<string, any>, p: Record<string, any> | undefined, agor
   const desc = [
     o.motivo ? String(o.motivo) : '',
     p && p.telefone ? 'Telefone do produtor: ' + p.telefone : '',
-    num + ' · ' + [TIPOS[o.tipo] || '', cat].filter(Boolean).join(' · '),
+    venda ? '' : num + ' · ' + [TIPOS[o.tipo] || '', cat].filter(Boolean).join(' · '),
     lev ? 'Levar: ' + lev : ''
   ].filter(Boolean).join('\n');
   L.push('DESCRIPTION:' + txt(desc));

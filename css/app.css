@@ -3857,7 +3857,9 @@
   .ativ-tag .ic { width: 11px; height: 11px; }
   .ativ-tag.ativ-leite { --c: var(--ordenha); } .ativ-tag.ativ-aves { --c: var(--aves); } .ativ-tag.ativ-suinos { --c: var(--suinos); }
   /* atalhos do topo da aba Venda */
-  .venda-atalhos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 14px; }
+  .venda-atalhos { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+  .venda-atalhos > * { flex: 1 1 28%; min-width: 0; text-align: center; }
+  @media (min-width: 600px) { .venda-atalhos > * { flex-basis: 15%; } }
   .venda-atalho { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 72px; padding: 10px 4px;
     border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; text-align: center; }
   .venda-atalho .ic { width: 22px; height: 22px; color: var(--accent-txt); }
@@ -4142,6 +4144,43 @@
   .an-grupo { padding: 4px 0 4px 12px; border-left: 3px solid var(--line); }
   .gar-item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .gar-item:first-child { border-top: none; }
+  /* Visita de venda: o carrinho e a cor da Venda, para não confundir com manutenção */
+  .vv-ic { color: var(--s-comercial); width: 18px; height: 18px; vertical-align: -3px; }
+  .os-card.vv { border-left: 4px solid var(--s-comercial); }
+  .os-card.vv .l1 { color: var(--s-comercial); }
+  .an-item-txt .vv-ic { margin-right: 6px; }
+  #ag-escolha { margin-bottom: 12px; }
+  .vr-agendar { width: 100%; margin: 0 0 12px; }
+  #vv-sub { margin-bottom: 12px; }
+  #vv-exec .rate-row { align-items: flex-end; }
+  #vv-exec .field { margin: 0; }
+  #vv-res-bloco { margin-bottom: 16px; }
+  .vv-campos { border: none; margin: 0; padding: 0; min-width: 0; }
+  .vv-res { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .vv-res button { min-height: 52px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
+  .vv-res button.on { background: var(--s-comercial); border-color: var(--s-comercial); color: #fff; }
+  :root[data-theme="dark"] .vv-res button.on { color: #16221B; }
+  .vv-linha { display: flex; gap: 8px; margin: 8px 0 12px; }
+  .vv-linha input { flex: 1; min-width: 0; }
+  .vv-linha button { flex: none; width: auto; margin: 0; padding: 0 16px; }
+  .vv-linha[hidden] { display: none; }
+  .vv-resultado { margin: 10px 0; padding: 12px 14px; border-radius: 12px; border-left: 4px solid var(--s-comercial); background: var(--surface-2, var(--accent-suave)); overflow-wrap: anywhere; }
+  .vv-resultado b { display: block; }
+  .vv-resultado button { margin-top: 8px; }
+  .vv-prod { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+  .vv-prod span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .vv-prod button { flex: none; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--ink-soft); font-size: 18px; cursor: pointer; }
+  .vv-numeros .vv-n { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .vv-numeros .vv-n div { flex: 1 1 90px; padding: 10px; border-radius: 12px; background: var(--bg-soft, var(--accent-suave)); }
+  .vv-numeros .vv-n b { display: block; font-size: 18px; overflow-wrap: anywhere; }
+  .vv-numeros .vv-n span { font-size: var(--fs-legenda); color: var(--ink-soft); }
+  .vv-numeros .vv-l { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .vv-numeros .vv-l span:last-child { text-align: right; color: var(--ink-soft); }
+  .vv-numeros .section-label { margin: 12px 0 4px; }
+  .mp-vv { position: absolute; right: -8px; top: -8px; width: 20px; height: 20px; border-radius: 50%; background: #8A6A12; color: #fff; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; }
+  .mp-vv .ic { width: 11px; height: 11px; }
+  .tv-l-ic { width: .9em; height: .9em; margin-right: .35em; vertical-align: -.1em; color: #D0B25A; }
+  .tv-sec.venda { color: #D0B25A; }
   /* OS sem assinatura */
   .mais-n.neutro { background: var(--accent-suave); color: var(--accent-txt); }
   .ini-discreto { display: block; width: 100%; margin: 0 0 10px; padding: 10px 12px; min-height: 44px; border: none; background: none; color: var(--ink-soft); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }

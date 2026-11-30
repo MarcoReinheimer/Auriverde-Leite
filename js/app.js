@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.30.1';
+  const APP_VERSAO = '2026.11.30.2';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -1486,7 +1486,7 @@
   async function coletarTodasVisitas() {
     if (!podeVer('visitas')) return [];
     const listas = await Promise.all(produtores.map(async p => {
-      const vs = (await lerColecao('produtores/' + p.id + '/visitas')).filter(naoArquivado);
+      const vs = (await lerColecao('produtores/' + p.id + '/visitas')).filter(v => naoArquivado(v) && !ehVV(v));
       return vs.map(v => ({ ...v, produtorNome: p.nome || '' }));
     }));
     return listas.flat();
@@ -1778,7 +1778,7 @@
     unsubVisitas = assinar('produtores/' + pid + '/visitas', (lista, confiavel) => {
       if (currentProdutorId !== pid) return;
       visitasBrutas = lista;
-      visitas = lista.filter(naoArquivado);
+      visitas = lista.filter(v => naoArquivado(v) && !ehVV(v));   // a visita de venda fica na aba Compras
       if (confiavel) visitasConfiavel = true;
       renderVisitas();
       // só recalcula "última visita" com a lista de verdade (não com a cópia antiga do aparelho)
@@ -2107,6 +2107,8 @@
   }
   function eventoDaOS(o, p) {
     const nome = (p && p.nome) || o.produtorNome || 'Produtor';
+    if (ehVV(o)) return { uid: 'os-' + o.id + '-' + o.agendadaPara, titulo: 'Visita de venda – ' + nome, data: o.agendadaPara, ...turnoDoEvento(o), local: localAgenda(p) || o.produtorLocal || '',
+      descricao: [o.motivo, p && p.telefone ? 'Telefone do produtor: ' + p.telefone : ''].filter(Boolean).join('\n') + '\n\nCriado pelo app Auriverde Posto 66.' };
     const tec = o.tecnicoId ? nomeReal(o.tecnicoId) : '';
     const linhas = [
       numOS(o.numero) + ' · ' + [OS_TIPOS[tipoOS(o)], CAT_LABEL[o.categoria]].filter(Boolean).join(' · '),
@@ -3307,10 +3309,12 @@
   }
   // a atividade da venda ou do orçamento aberto no formulário (nova: a que veio da Venda rápida, se veio)
   var formAtividade = null;
+  var formVisita = null;   // a venda ou o orçamento veio de uma Visita de venda
   function abrirFormVenda(venda, opcoes = {}) {
     formAtividade = venda ? atividadeDe(venda) : (ATIV[opcoes.atividade] ? opcoes.atividade : null);
     formModo = 'venda'; orcEditandoId = null; vendaFormSalva = false; formAberto = true;
     formOrigem = opcoes.origem || 'manual';
+    formVisita = opcoes.visitaId || null;
     $('venda-saiu-estoque').checked = !!(venda && venda.saiuEstoque);
     $('venda-estoque-campo').hidden = !podeVer('visitas') || !!(venda && venda.origem === 'os');   // a OS já baixa as peças dela
     editandoVendaId = venda ? venda.id : null;
@@ -3556,7 +3560,9 @@
     };
 
     const antesV = editandoVendaId ? (vendasTodas.find(x => x.id === editandoVendaId) || null) : null;
+    const daVisita = !antesV && formVisita;
     if (!antesV) registro.origem = formOrigem || 'manual';
+    if (daVisita) registro.visitaId = daVisita;
     const saiu = $('venda-estoque-campo').hidden ? !!(antesV && antesV.saiuEstoque) : $('venda-saiu-estoque').checked;
     registro.saiuEstoque = saiu;
     registro.estoqueTecnico = saiu ? ((antesV && antesV.estoqueTecnico) || viewerId || null) : null;
@@ -3570,6 +3576,8 @@
       gravar('set', 'vendas/' + id, registro);
     }
     registrarAtividade(editandoVendaId ? 'editou' : 'criou', 'venda', id, (p ? p.nome : '') + ' · ' + fmt(registro.valorTotal));
+    formVisita = null;
+    if (daVisita) vvVendeu(daVisita, id, registro);
     const criadas = integDepoisDeGravar(id, registro, integ);
     estoqueAposGravarVenda(id, { ...(antesV || {}), ...registro });
     formAberto = false;
@@ -3743,7 +3751,7 @@
   var vendasVerTodas = false;
   async function renderResumoVendas() {
     const token = ++vendasRenderToken;
-    const ids = [...new Set(vendas.map(v => v.criadoPor).filter(Boolean))];
+    const ids = [...new Set(vendas.map(v => v.criadoPor).concat(vvLer().map(vvVendedor)).filter(Boolean))];
     try {
       const user = await claude.use('user');
       if (user && ids.length) perfisVendas = await user.profiles(ids);
@@ -3762,6 +3770,8 @@
     }
     sel.value = [...sel.options].some(o => o.value === atual) ? atual : '';
 
+    vvPintarResumo();
+    vvPintarAbertas();
     const lista = vendasFiltradas();
     const soma = (f) => lista.reduce((s, v) => s + (Number(f(v)) || 0), 0);
     const vendido = soma(v => v.valorTotal);
@@ -3954,6 +3964,7 @@
     const linhas = compras.map(v => ({ data: v.data || '', valor: Number(v.valorTotal) || 0, de: rotuloOrigemVenda(v), itens: resumoItens(v.itens), venda: v, abrir: () => abrirVendaDetalhe(v.id, 'produtor') }))
       .concat(abertos.map(o => ({ data: o.data || '', valor: Number(o.total) || 0, de: numOrc(o.numero) + ' · ' + ORC_SIT[situacaoOrc(o)], itens: resumoItens(o.itens), orc: true, abrir: () => abrirOrcamento(o.id, 'produtor') })))
       .sort((a, b) => b.data.localeCompare(a.data));
+    vvPintarFicha(pid);
     const box = $('produtor-compras-lista');
     box.innerHTML = '';
     linhas.forEach(l => {
@@ -4119,6 +4130,7 @@
   }
   // atalhos do topo da aba Venda
   $('va-rapida').addEventListener('click', () => abrirVendaRapida({ voltar: 'vendas' }));
+  $('va-visita').addEventListener('click', () => abrirVV(null, {}));
   $('va-orc').addEventListener('click', () => abrirFormOrcamento(null, { voltarPara: 'orcamentos' }));
   $('va-calc').addEventListener('click', () => showView('calc'));
   $('va-mais').addEventListener('click', () => abrirSetor('comercial'));
@@ -5003,7 +5015,7 @@
         p,
         vacas: (await lerColecao('produtores/' + p.id + '/ccsVacas')).filter(naoArquivado),
         checks: (await lerColecao('produtores/' + p.id + '/checklists')).filter(naoArquivado),
-        visitas: (await lerColecao('produtores/' + p.id + '/visitas')).filter(naoArquivado)
+        visitas: (await lerColecao('produtores/' + p.id + '/visitas')).filter(v => naoArquivado(v) && !ehVV(v))
       })));
       const perfis = await perfisDe(dados.flatMap(d => [
         ...mesesPmls(d.p).map(([, m]) => m.lancadoPor), ...d.vacas.map(v => v.criadoPor), ...d.checks.map(c => c.criadoPor)
@@ -5446,7 +5458,7 @@
       const pdfExtra = {};
       if (podeVer('visitas')) { try { pdfExtra.equipamentos = await lerColecao('produtores/' + pid + '/equipamentos'); } catch (e) {} }
       await Promise.all((PDF_EXTRA_DADOS || []).map(async f => { try { Object.assign(pdfExtra, await f(pid)); } catch (e) {} }));
-      const vis = vis0.filter(naoArquivado), vacasRegs = vacas0.filter(naoArquivado), checks = checks0.filter(naoArquivado);
+      const vis = vis0.filter(v => naoArquivado(v) && !ehVV(v)), vacasRegs = vacas0.filter(naoArquivado), checks = checks0.filter(naoArquivado);
       const visOrd = vis.slice().sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.criadoEm || 0) - (a.criadoEm || 0));
       const compras = vendas.filter(v => v.produtorId === pid).sort((a, b) => (b.data || '').localeCompare(a.data || ''));
       const checksOrd = checks.slice().sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.criadoEm || 0) - (a.criadoEm || 0));
@@ -5858,7 +5870,7 @@
     } else if (proxima) {
       const k = lista.indexOf(proxima) + 1;
       agora.innerHTML = '<div class="rota-agora-rot"></div><div class="rota-agora-nome"></div><div class="rota-agora-local"></div><div class="rota-agora-ref" hidden></div><div class="rota-botoes"></div>';
-      agora.querySelector('.rota-agora-rot').textContent = 'Próxima parada · ' + k + ' de ' + lista.length + (turnoTxt(osHoje[proxima.id]) ? ' · ' + turnoTxt(osHoje[proxima.id]) : '');
+      agora.querySelector('.rota-agora-rot').textContent = 'Próxima parada · ' + k + ' de ' + lista.length + (ehVV(osHoje[proxima.id]) ? ' · Visita de venda' : '') + (turnoTxt(osHoje[proxima.id]) ? ' · ' + turnoTxt(osHoje[proxima.id]) : '');
       agora.querySelector('.rota-agora-nome').textContent = proxima.nome || '';
       agora.querySelector('.rota-agora-local').textContent = [proxima.propriedade, localDoProdutor(proxima)].filter(Boolean).join(' · ') || 'Sem endereço cadastrado';
       if (acessoTxt(proxima)) { const d = document.createElement('div'); d.className = 'hj-acesso'; d.textContent = acessoTxt(proxima); agora.insertBefore(d, agora.querySelector('.rota-botoes')); }
@@ -5933,7 +5945,7 @@
       if (trechos[p.id] != null) { const t = document.createElement('div'); t.className = 'rota-trecho'; t.textContent = numBR(trechos[p.id], 1) + ' km aprox.'; item.insertBefore(t, item.querySelector('.rota-item-sub')); }
       else if (rota.ordem && !temGps(p)) { const t = document.createElement('div'); t.className = 'rota-trecho'; t.textContent = 'sem localização'; item.insertBefore(t, item.querySelector('.rota-item-sub')); }
       nome.addEventListener('click', () => openProdutor(p.id, { aba: 'visitas', voltar: 'rota' }));
-      item.querySelector('.rota-item-sub').textContent = [turnoTxt(osHoje[p.id]) ? '⏰ ' + turnoTxt(osHoje[p.id]) : '', rota.ordem ? localDoProdutor(p) : '', acessoTxt(p), p.propriedade, p.referencia ? '📍 ' + p.referencia : '', p.telefone ? '📞 ' + p.telefone : ''].filter(Boolean).join(' · ');
+      item.querySelector('.rota-item-sub').textContent = [ehVV(osHoje[p.id]) ? '🛒 Visita de venda' : '', turnoTxt(osHoje[p.id]) ? '⏰ ' + turnoTxt(osHoje[p.id]) : '', rota.ordem ? localDoProdutor(p) : '', acessoTxt(p), p.propriedade, p.referencia ? '📍 ' + p.referencia : '', p.telefone ? '📞 ' + p.telefone : ''].filter(Boolean).join(' · ');
       item.querySelector('.rota-tirar').addEventListener('click', () => alternarRota(p.id));
       const levRota = osHoje[p.id] ? levarDaOS(osHoje[p.id]) : '';
       if (levRota) { const d = document.createElement('div'); d.className = 'rota-item-levar'; d.textContent = 'Levar: ' + levRota; item.insertBefore(d, item.querySelector('.rota-item-mapas')); }
@@ -6849,7 +6861,7 @@
   ];
   const ROTULO_MODULO = Object.fromEntries(MODULOS);
   // marcas que juntam vários módulos (o maior nível entre eles vale)
-  const SINTETICOS = { leiteoupmls: ['leite', 'pmls'], comercial: ['calc', 'vendas', 'comissoes'], algum: MODULOS.map(m => m[0]) };
+  const SINTETICOS = { leiteoupmls: ['leite', 'pmls'], comercial: ['calc', 'vendas', 'comissoes'], algum: MODULOS.map(m => m[0]), agendar: ['visitas', 'vendas'] };
   SETORES.forEach(s => { SINTETICOS['s_' + s.id] = s.modulos; });
   const NIVEIS = ['Não vê', 'Só vê', 'Vê e lança', 'Vê, lança e edita/arquiva de todos'];
   const TUDO = Object.fromEntries(MODULOS.map(([k]) => [k, 3]));
@@ -10035,7 +10047,9 @@
 
   // ---------- textos e regras da OS ----------
   const OS_STATUS = { aberta: 'Aberta', agendada: 'Agendada', andamento: 'Em andamento', concluida: 'Concluída', cancelada: 'Cancelada' };
-  const OS_TIPOS = { preventiva: 'Preventiva', corretiva: 'Corretiva', instalacao: 'Instalação', visita: 'Visita técnica' };
+  const OS_TIPOS = { preventiva: 'Preventiva', corretiva: 'Corretiva', instalacao: 'Instalação', visita: 'Visita técnica', visitavenda: 'Visita de venda' };
+  const TIPOS_MANUT = Object.entries(OS_TIPOS).filter(([k]) => k !== 'visitavenda');   // a Visita de venda não é manutenção
+  function ehVV(o) { return !!o && o.tipo === 'visitavenda'; }
   const EQ_SITUACAO = { funcionando: 'Funcionando', defeito: 'Com defeito', desativado: 'Desativado', aguardando: 'Aguardando instalação' };
   function statusOS(o) { return o && OS_STATUS[o.status] ? o.status : 'concluida'; }   // visita antiga = OS concluída
   function osConcluida(o) { return statusOS(o) === 'concluida'; }
@@ -10116,7 +10130,7 @@
   var antigas = new Map();   // id → resumo (_res) ou a OS inteira, enquanto estiver montada
   const osNaJanela = o => osAtiva(o) || !o.data || o.data >= osCorte;
   const CAMPOS_RESUMO_OS = ['id', 'numero', 'produtorId', 'produtorNome', 'produtorLocal', 'status', 'tipo', 'categoria', 'atividade', 'data', 'agendadaPara', 'agendadaPeriodo', 'agendadaHora', 'concluidaEm', 'criadoEm', 'criadoPor',
-    'atualizadoEm', 'tecnicoId', 'arquivado', 'equipamentos', 'componentesTrocados', 'itensRevisados', 'teste', 'total', 'vendaId', 'vendaRemovida', 'encaminhamentoId', 'retornoDe', 'temAssinatura', 'semAssinatura', 'fotosN', 'ordenha360', 'prazoAurora'];
+    'atualizadoEm', 'tecnicoId', 'arquivado', 'equipamentos', 'componentesTrocados', 'itensRevisados', 'teste', 'total', 'vendaId', 'vendaRemovida', 'encaminhamentoId', 'retornoDe', 'temAssinatura', 'semAssinatura', 'fotosN', 'ordenha360', 'prazoAurora', 'visitaVenda'];
   function resumirOS(o) {
     const r = { _res: true };
     CAMPOS_RESUMO_OS.forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
@@ -10283,12 +10297,13 @@
     if (!$('view-ordens').hidden) renderOrdens();
     if (!$('view-rota').hidden) renderRota();
     pintarSemAssin();
+    vvAoMudar();
     renderO360();
   }
   function osVisiveis() {
     if (acesso.estado !== 'ativo' || !podeVer('visitas')) return [];
     const ids = new Set(produtores.map(p => p.id));
-    return ordensIndice.filter(o => !o.arquivado && ids.has(o.produtorId));
+    return ordensIndice.filter(o => !ehVV(o) && !o.arquivado && ids.has(o.produtorId));
   }
   function proximoNumeroOS() {
     let max = 0;
@@ -11566,7 +11581,7 @@
       st.appendChild(b);
     });
     const tp = $('os-tipo-toggle');
-    Object.entries(OS_TIPOS).forEach(([k, t]) => {
+    TIPOS_MANUT.forEach(([k, t]) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'os-chip';
@@ -11643,7 +11658,7 @@
   function frasesMaisUsadas(categoria, campo) {
     const cont = new Map();
     ordensIndice.forEach(o => {
-      if (o.arquivado || (o.categoria || 'ordenha') !== categoria) return;
+      if (o.arquivado || ehVV(o) || (o.categoria || 'ordenha') !== categoria) return;
       if (viewerId && o.tecnicoId !== viewerId && !(!o.tecnicoId && o.criadoPor === viewerId)) return;
       const daOS = new Set();
       frasesDoTexto(o[campo]).forEach(f => {
@@ -11876,7 +11891,7 @@
     const hoje = todayISO(), agora = Date.now();
     const ativos = produtoresTodos.filter(p => naoArquivado(p) && situacaoDe(p) !== 'inativo');
     const ids = new Set(produtoresTodos.filter(naoArquivado).map(p => p.id));
-    const todas = ordensIndice.filter(o => !o.arquivado && ids.has(o.produtorId));
+    const todas = ordensIndice.filter(o => !ehVV(o) && !o.arquivado && ids.has(o.produtorId));
     const ativPn = $('pn-ativ').value || '';
     const os = todas.filter(o => (!tec || o.tecnicoId === tec) && (!ativPn || atividadeDe(o) === ativPn));
     const conc = os.filter(o => statusOS(o) === 'concluida' && dentro(o.data));
@@ -11899,7 +11914,7 @@
     const mesAt = hoje.slice(0, 7);
     const porMes = [];
     for (let i = 11; i >= 0; i--) { const m = mesesAtras(mesAt, i); porMes.push({ m, n: os.filter(o => statusOS(o) === 'concluida' && String(o.data || '').slice(0, 7) === m).length }); }
-    const porTipo = Object.keys(OS_TIPOS).map(k => ({ k, nome: OS_TIPOS[k], n: conc.filter(o => tipoOS(o) === k).length }));
+    const porTipo = TIPOS_MANUT.map(([k]) => ({ k, nome: OS_TIPOS[k], n: conc.filter(o => tipoOS(o) === k).length }));
     const pess = {};
     const pessoa = id => (pess[id || ''] = pess[id || ''] || { id: id || '', nome: pnNome(id), os: 0, vendas: 0, nVendas: 0 });
     conc.forEach(o => { pessoa(o.tecnicoId).os++; });
@@ -11955,6 +11970,7 @@
   var pnBuscando = false, pnFalhou = '';
   function renderPainel() {
     if (document.body.dataset.view !== 'painel') return;
+    vvPintarPainel();
     // período com OS de mais de 90 dias: traz do arquivo antes de mostrar os números (12 meses para o gráfico por mês)
     const desde = [periodoPainel().ini, mesesAtras(todayISO().slice(0, 7), 11) + '-01'].sort()[0];
     if (antigas.size && !(antigasDe && antigasDe <= desde) && pnFalhou !== desde) {
@@ -13603,6 +13619,7 @@
     openVisitaModal(null, { status: 'agendada', ...(opts || {}) });
   }
   function abrirOSDoIndice(o, voltar) {
+    if (ehVV(o)) { abrirVV(o); return; }
     if (!produtores.some(p => p.id === o.produtorId)) { avisar('O produtor desta OS não está na lista (pode ter sido arquivado).'); return; }
     osParaDestacar = o.id;
     manutSub = 'os';
@@ -13626,7 +13643,8 @@
     if (voltar !== 'ordens' && atividadeDe(o) !== 'leite') b.querySelector('.os-card-topo').prepend(etiquetaAtividade(atividadeDe(o)));
     b.querySelector('.os-card-prod').textContent = o.produtorNome || 'Produtor';
     const tec = o.tecnicoId ? nomeReal(o.tecnicoId) : '';
-    const l1 = [numOS(o.numero), OS_TIPOS[tipoOS(o)], CAT_LABEL[o.categoria] || ''];
+    const l1 = ehVV(o) ? ['Visita de venda', vvObjetivo(o)] : [numOS(o.numero), OS_TIPOS[tipoOS(o)], CAT_LABEL[o.categoria] || ''];
+    if (ehVV(o)) { b.classList.add('vv'); b.querySelector('.os-card-topo').insertAdjacentHTML('afterbegin', vvIcone()); }
     if (st === 'aberta') l1.push('aberta ' + (o.criadoEm ? quandoTxt(o.criadoEm) : fmtDate(o.data)));
     else if (st === 'agendada' || st === 'andamento') l1.push((st === 'andamento' ? 'desde ' : '') + fmtDate(o.agendadaPara || o.data) + (turnoTxt(o) ? ' · ' + turnoTxt(o) : ''));
     else l1.push(fmtDate(o.data));
@@ -13635,7 +13653,7 @@
     linha.textContent = l1.filter(Boolean).join(' · ');
     { const z = o3Prazo(o); if (z && z.cls) b.classList.add('o3-card-' + z.cls); }
     if (osAtrasada(o)) { linha.classList.add('atraso'); linha.textContent += ' · atrasada ' + plural(-diasAte(o.agendadaPara), 'dia', 'dias'); }
-    const txt = osConcluida(o) ? (o.descricao || o.defeito) : (o.motivo || o.defeito || o.descricao);
+    const txt = ehVV(o) ? vvResumo(o) : osConcluida(o) ? (o.descricao || o.defeito) : (o.motivo || o.defeito || o.descricao);
     if (txt) { const t = b.querySelector('.os-card-txt'); t.textContent = txt; t.hidden = false; }
     if (osConcluida(o) && Number(o.total) > 0) {
       const v = document.createElement('span'); v.className = 'os-card-linha';
@@ -13673,6 +13691,7 @@
     const foco = focoManutencao();
     document.body.classList.toggle('foco-manut', foco);
     $('home-manut').hidden = $('home-manut-resto').hidden = !foco;
+    vvPintarInicio(foco);
     if (!foco || $('view-home').hidden) return;
     const pm = painelManut(true);
     // cada lista mostra só as primeiras; "Ver mais" abre as Ordens já filtradas
@@ -13696,15 +13715,18 @@
     $('hm-aviso-limp-txt').textContent = plural(limpN, 'pulsador com Limp fora', 'pulsadores com Limp fora');
     // o que é de hoje: aberto, e some quando está vazio
     $('hm-sec-atrasadas').hidden = !pinta('hm-atrasadas', pm.atrasadas, 3, { status: 'atrasadas' });
-    $('hm-sec-hoje').hidden = !pinta('hm-hoje', ordemHoje(pm.hoje), 5, { periodo: 'hoje' }, acoesHoje);
+    const vvHoje = vvDoDia().filter(daAtividade);
+    const temHoje = pinta('hm-hoje', ordemHoje(pm.hoje), 5, { periodo: 'hoje' }, acoesHoje), temVV = pinta('hm-vv', vvHoje, vvHoje.length, {}, vvAcoes);
+    $('hm-sec-hoje').hidden = !temHoje && !temVV;
     // os chamados sem data ficam junto das anotações, na lista única "Para agendar" (renderListaAnotacoes)
-    $('hm-tudo-certo').hidden = !!(pm.atrasadas.length || pm.hoje.length);
+    $('hm-tudo-certo').hidden = !!(pm.atrasadas.length || pm.hoje.length || temVV);
     // o resto: recolhido, com o número no título; some quando é zero
     $('hm-sec-esquecidas').hidden = !pinta('hm-esquecidas', pm.esquecidas, 8, { status: 'esquecidas' });
     $('hm-esquecidas-n').textContent = String(pm.esquecidas.length);
     renderFaxina(pm.esquecidas);
-    $('hm-sec-semana').hidden = !pinta('hm-semana', pm.semana, 8, {});
-    $('hm-semana-n').textContent = String(pm.semana.length);
+    const naSemana = pm.semana.concat(vvDaSemana().filter(daAtividade)).sort((a, b) => dataRefOS(a).localeCompare(dataRefOS(b)) || porTurno(a, b));
+    $('hm-sec-semana').hidden = !pinta('hm-semana', naSemana, 8, {});
+    $('hm-semana-n').textContent = String(naSemana.length);
     // preventivas: revisões vencidas ou vencendo nos próximos 15 dias
     // revisão da ordenhadeira é do Leite
     const prev = atividadeAtual !== 'leite' ? [] : produtores.filter(p => p.proximaRevisao && diasAte(p.proximaRevisao) <= REVISAO_ALERTA_DIAS).sort((a, b) => a.proximaRevisao.localeCompare(b.proximaRevisao));
@@ -13981,6 +14003,7 @@
   function paraQueFala(tipo, cat) {
     if (tipo === 'preventiva') return 'para a revisão d' + (VER_CAT[cat] || VER_CAT.ordenha);
     if (tipo === 'instalacao') return 'para a instalação';
+    if (tipo === 'visitavenda') return 'para uma visita comercial';
     return 'para ver ' + (VER_CAT[cat] || VER_CAT.ordenha);
   }
   function primeiroNome(n) { return String(n || '').trim().split(/\s+/)[0] || ''; }
@@ -14103,6 +14126,7 @@
       tecnicoId: ehAdmin() ? (o.tecnicoId || viewerId || null) : (viewerId || o.tecnicoId || null),
       tecFixo: !!o.tecnicoId, tecDe: null, extra: o.extra || {}, voltar: o.voltar || voltarDaTelaAtual(), levar: clonar((o.os && o.os.levar) || o.levar || [])
     };
+    $('ag-escolha').hidden = !(o.escolha && podeLancar('vendas'));
     $('ag-titulo').textContent = o.os ? 'Agendar o chamado' : ag.modo ? 'Manutenção' : 'Agendar visita';
     $('ag-origem').hidden = !o.origem;
     $('ag-origem').textContent = o.origem || '';
@@ -14430,7 +14454,9 @@
     abrirAgendar(p ? { produtorId: p.id, fixo: true, voltar: fichaVoltarPara, modo: 'manutencao' } : { modo: 'manutencao' });
   });
   $('produtor-agendar').addEventListener('click', () => {
-    if (currentProdutorId) abrirAgendar({ produtorId: currentProdutorId, fixo: true, voltar: fichaVoltarPara });
+    if (!currentProdutorId) return;
+    if (!podeLancar('visitas')) { abrirVV(null, { produtorId: currentProdutorId, modo: 'dia' }); return; }
+    abrirAgendar({ produtorId: currentProdutorId, fixo: true, voltar: fichaVoltarPara, escolha: true });
   });
   // botão "Agendar" embaixo do cartão do chamado (Início → Chamados aguardando agendamento)
   // horário do evento na agenda: hora marcada (1h30), manhã (8h às 12h), tarde (13h30 às 17h30) ou o dia inteiro
@@ -14445,7 +14471,7 @@
   // a OS de hoje de cada produtor (para a Rota do dia mostrar e ordenar pelo período)
   function osDeHojePorProdutor() {
     const hoje = todayISO(), m = {};
-    osVisiveis().filter(o => (statusOS(o) === 'agendada' || statusOS(o) === 'andamento') && dataRefOS(o) === hoje).sort(porTurno)
+    osVisiveis().concat(vvVisiveis()).filter(o => (statusOS(o) === 'agendada' || statusOS(o) === 'andamento') && dataRefOS(o) === hoje).sort(porTurno)
       .forEach(o => { if (!m[o.produtorId]) m[o.produtorId] = o; });
     return m;
   }
@@ -14793,6 +14819,7 @@
   function paraAgendar() {
     const itens = [], antigas = [];
     if (focoManutencao()) painelManut(true).chamados.forEach(o => itens.push({ o, ordem: o.urgencia === 'urgente' ? 0 : 2 }));
+    vvVisiveis().filter(o => statusOS(o) === 'aberta' && daAtividade(o)).forEach(o => itens.push({ o, ordem: 2.2 }));
     if (focoManutencao() && podeLancar('visitas')) revisoesParaAgendar().forEach(g => itens.push({ g, ordem: 2.5 }));
     const corte = Date.now() - AN_DIAS_ANTIGA * 86400000;
     if (podeAnotar()) anotacoesAbertas().filter(daAtividade).forEach(an => {
@@ -14865,12 +14892,13 @@
     if (ordem < 2 && !(o && o.urgencia !== 'urgente')) { const u = document.createElement('span'); u.className = 'os-urg'; u.textContent = 'Urgente'; corpo.prepend(u); }
     if (o) {
       txt.textContent = o.produtorNome || 'Produtor';
-      sub.textContent = [o.motivo || o.defeito || OS_TIPOS[tipoOS(o)], numOS(o.numero), o.ordenha360 ? O360_ETIQUETA : ''].filter(Boolean).join(' · ');
+      sub.textContent = ehVV(o) ? 'Visita de venda' + (vvObjetivo(o) ? ' · ' + vvObjetivo(o) : '') : [o.motivo || o.defeito || OS_TIPOS[tipoOS(o)], numOS(o.numero), o.ordenha360 ? O360_ETIQUETA : ''].filter(Boolean).join(' · ');
       { const z = o3Prazo(o); if (z) { const s = document.createElement('div'); s.className = 'o3-prazo' + (z.cls ? ' o3-' + z.cls : ''); s.textContent = z.txt; corpo.appendChild(s); if (z.cls) it.classList.add('o3-card-' + z.cls); } }
       corpo.setAttribute('role', 'button'); corpo.tabIndex = 0;
       corpo.addEventListener('click', () => abrirOSDoIndice(o, 'home'));
       corpo.addEventListener('keydown', e => { if (e.key === 'Enter') abrirOSDoIndice(o, 'home'); });
-      if (podeLancar('visitas')) botao('Agendar', () => agendarChamado(o, o.produtorId, 'home'), 'Agendar o chamado de ' + (o.produtorNome || ''), true);
+      if (ehVV(o)) { txt.insertAdjacentHTML('afterbegin', vvIcone()); botao('Agendar', () => abrirVV(o, { modo: 'dia' }), 'Agendar a visita de venda de ' + (o.produtorNome || ''), true); }
+      else if (podeLancar('visitas')) botao('Agendar', () => agendarChamado(o, o.produtorId, 'home'), 'Agendar o chamado de ' + (o.produtorNome || ''), true);
       return it;
     }
     const p = r.produtorId ? produtorPorId(r.produtorId) : null;
@@ -15384,7 +15412,8 @@
     if (!podeLancar('vendas')) { avisar('Você não tem permissão para registrar vendas.'); return; }
     const p = o.produtorId ? produtorPorId(o.produtorId) : null;
     vr = { pid: p ? p.id : null, fixo: !!p, itens: (o.itens || []).map(i => ({ ...i })), origem: o.origem || 'rapida', avisos: o.avisos || [],
-      voltar: o.voltar || voltarDaTelaAtual(), titulo: o.titulo || 'Venda rápida', repeteDe: o.repeteDe || null };
+      voltar: o.voltar || voltarDaTelaAtual(), titulo: o.titulo || 'Venda rápida', repeteDe: o.repeteDe || null, visitaId: o.visitaId || null };
+    $('vr-agendar').hidden = !o.daNovo;
     vr.ativTocada = !!o.atividade;
     vr.ativ = campoUmaAtividade($('vr-ativ'), o.atividade || atividadeSugerida(vr.pid), () => { if (vr) vr.ativTocada = true; });
     $('vr-titulo').textContent = vr.titulo;
@@ -15498,7 +15527,7 @@
     const p = produtorPorId(o.pid);
     const id = novoId();
     acertarQtdEquip(o.itens);
-    const registro = registroVendaRapida(o.pid, o.itens, o.origem, { ...(o.repeteDe ? { repeteDe: o.repeteDe } : {}), atividade: o.ativ ? o.ativ.get() : atividadeSugerida(o.pid) });
+    const registro = registroVendaRapida(o.pid, o.itens, o.origem, { ...(o.repeteDe ? { repeteDe: o.repeteDe } : {}), ...(o.visitaId ? { visitaId: o.visitaId } : {}), atividade: o.ativ ? o.ativ.get() : atividadeSugerida(o.pid) });
     // equipamento vendido: entra no cadastro do produtor (o mesmo caminho do formulário completo da venda)
     const temEquip = registro.itens.some(ehItemEquip);
     if (temEquip) {
@@ -15511,6 +15540,7 @@
     registrarAtividade('criou', 'venda', id, ((p && p.nome) || '') + ' · ' + fmt(registro.valorTotal), o.repeteDe ? 'repetiu o pedido' : 'venda rápida');
     $('modal-vr').hidden = true;
     avisoRapido(numVenda(registro.numero) + ' registrada: ' + fmt(registro.valorTotal) + '.');
+    if (o.visitaId) vvVendeu(o.visitaId, id, registro);
     if (enviar) enviarVenda({ ...registro, id });
   }
   // "Mais opções": o formulário completo da venda (pagamento, observação, comissão, preço na mão)
@@ -15519,7 +15549,7 @@
     const o = vr;
     vr = null;
     $('modal-vr').hidden = true;
-    abrirFormVenda(null, { origem: o.origem, produtorId: o.pid, atividade: o.ativ ? o.ativ.get() : null, itens: o.itens.map(i => { const { avulsaRapida, ...resto } = i; return { ...resto }; }),
+    abrirFormVenda(null, { origem: o.origem, visitaId: o.visitaId, produtorId: o.pid, atividade: o.ativ ? o.ativ.get() : null, itens: o.itens.map(i => { const { avulsaRapida, ...resto } = i; return { ...resto }; }),
       voltarPara: o.voltar === 'produtor' && currentProdutorId ? 'produtor' : 'vendas' });
   });
   $('vr-cancelar').addEventListener('click', () => { vr = null; $('modal-vr').hidden = true; });
@@ -15550,7 +15580,7 @@
   $('novo-vr').addEventListener('click', () => {
     const p = produtorDaFicha();
     fecharNovo();
-    abrirVendaRapida(p ? { produtorId: p.id, voltar: 'produtor' } : {});
+    abrirVendaRapida(p ? { produtorId: p.id, voltar: 'produtor', daNovo: true } : { daNovo: true });
   });
   $('produtor-venda-rapida').addEventListener('click', () => { if (currentProdutorId) abrirVendaRapida({ produtorId: currentProdutorId, voltar: 'produtor' }); });
 
@@ -16424,6 +16454,7 @@
     if (v === 'vendas' && vendasAba === 'orcamentos') renderOrcamentos();
     if (v === 'orcamento') renderOrcDetalhe();
     if (currentProdutorId) renderProdutorCompras();
+    vvPintarOrc();
   }
 
   // ---------- abas Vendas | Orçamentos ----------
@@ -16533,17 +16564,19 @@
     const campos = { produtorId: vendaProdutorId, produtorNome: p ? p.nome : '', produtor: p ? p.nome : '', data, validadeDias: dias, validoAte: addDaysISO(data, dias),
       itens: salvos, observacao: $('venda-obs').value.trim(), ...camposTotaisOrc(salvos) };
     let id = orcEditandoId;
-    const editou = !!id;
+    const editou = !!id, daVisita = formVisita;
+    formVisita = null;
     if (id) gravar('update', 'orcamentos/' + id, { ...campos, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
     else {
       id = novoId();
       const agora = Date.now();
       const numero = proximoNumeroOrc();
-      gravar('set', 'orcamentos/' + id, { ...campos, ...(formO360 ? { o360: formO360 } : {}), numero, situacao: 'rascunho', tipo: formOrigem === 'calculadora' ? 'calculadora' : 'manual', titulo: '', fornecedor: '', vendedor: viewerId || null,
+      gravar('set', 'orcamentos/' + id, { ...campos, ...(formO360 ? { o360: formO360 } : {}), ...(daVisita ? { visitaId: daVisita, ...(formAtividade ? { atividade: formAtividade } : {}) } : {}), numero, situacao: 'rascunho', tipo: formOrigem === 'calculadora' ? 'calculadora' : 'manual', titulo: '', fornecedor: '', vendedor: viewerId || null,
         criadoPor: viewerId || null, criadoEm: agora, por: viewerId || null, em: agora, vendaId: null, perdidoMotivo: '' });
       if (formO360) o3MudarTarefa(formO360.osId, formO360.tarefa, { orcId: id, orcNumero: numero });
       formO360 = null;
     }
+    if (daVisita) vvOrcou(daVisita, id);
     registrarAtividade(editou ? 'editou' : 'criou', 'orcamento', id, (p ? p.nome : '') + ' · ' + fmt(campos.total));
     const voltar = vendaVoltarPara === 'produtor' ? 'produtor' : 'orcamentos';
     formModo = 'venda'; orcEditandoId = null; formAberto = false;
@@ -17971,7 +18004,7 @@
     else {
       pr.textContent = fmt(precoVendaDoItem(x));
       const s = document.createElement('small');
-      s.textContent = x.precoFinal ? 'tabela de venda' : veCustos() && !x.precoManual ? 'custo ' + fmt(x.custo) : 'preço de venda';
+      s.textContent = x.precoFinal ? 'tabela de venda' : ctOnde() !== 'visita' && veCustos() && !x.precoManual ? 'custo ' + fmt(x.custo) : 'preço de venda';
       pr.appendChild(s);
     }
     b.addEventListener('click', () => escolherDoCatalogo(x));
@@ -18060,7 +18093,7 @@
   async function escolherDoCatalogo(x) {
     let item = { ...x };
     // o estoque não usa preço; na Calculadora, quem não vê custos só leva o nome do produto
-    if (x.semPreco && ctOpts.onde !== 'estoque' && ctOpts.onde !== 'levar' && !(ctOpts.onde === 'calc' && !veCustos())) {
+    if (x.semPreco && ctOpts.onde !== 'estoque' && ctOpts.onde !== 'visita' && ctOpts.onde !== 'levar' && !(ctOpts.onde === 'calc' && !veCustos())) {
       const r = await pedirPrecoCatalogo(x);
       if (!r) return;
       item = { ...item, ...r, semPreco: false };
@@ -18244,11 +18277,11 @@
     [['ativas', 'Em aberto (todas)'], ['atrasadas', 'Atrasadas'], ['esquecidas', 'Esquecidas (mais de 30 dias)'], ['aberta', 'Chamados abertos'], ['agendada', 'Agendadas'], ['andamento', 'Em andamento'],
       ['concluida', 'Concluídas'], ['cancelada', 'Canceladas'], ['', 'Todas as situações']].forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; st.appendChild(o); });
     const tp = $('os-f-tipo');
-    [['', 'Todos os tipos']].concat(Object.entries(OS_TIPOS)).forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; tp.appendChild(o); });
+    [['', 'Todos os tipos']].concat(TIPOS_MANUT).forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; tp.appendChild(o); });
   })();
   function preencherFiltroTecnicoOS() {
     const sel = $('os-f-tecnico');
-    const ids = [...new Set(tecnicosManut().map(u => u.id).concat(ordensIndice.map(o => o.tecnicoId).filter(Boolean)))];
+    const ids = [...new Set(tecnicosManut().map(u => u.id).concat(ordensIndice.filter(o => !ehVV(o)).map(o => o.tecnicoId).filter(Boolean)))];
     const opcoes = [['', 'Todos os técnicos'], ['eu', 'Minhas OS']].concat(ids.map(id => [id, nomeReal(id) || 'Técnico']).sort((a, b) => a[1].localeCompare(b[1]))).concat([['__sem', 'Sem técnico']]);
     const assinatura = opcoes.map(o => o.join('=')).join('|');
     if (sel.dataset.opcoes === assinatura) return;
@@ -18363,6 +18396,7 @@
     $('os-sem-titulo').textContent = fmtDate(ini).slice(0, 5) + ' a ' + fmtDate(fim) + (osSemana === 0 ? ' · esta semana' : '');
     const box = $('os-agenda');
     box.innerHTML = '';
+    todas = todas.concat(vvVisiveis().filter(daAtividade));
     const doDia = d => todas.filter(o => statusOS(o) !== 'cancelada' && statusOS(o) !== 'aberta' && dataRefOS(o) === d);
     for (let i = 0; i < 7; i++) {
       const d = addDaysISO(ini, i);
@@ -19832,7 +19866,7 @@
   // OS do produtor: as completas da ficha aberta ou as do índice geral
   function osDoProdutorPrev(pid) {
     if (pid === currentProdutorId && visitasConfiavel) return visitas;
-    return ordensIndice.filter(o => o.produtorId === pid && !o.arquivado);
+    return ordensIndice.filter(o => o.produtorId === pid && !o.arquivado && !ehVV(o));
   }
 
   // ---------- cálculo da próxima troca ----------
@@ -23536,7 +23570,7 @@
     const logo = document.querySelector('header .logo-badge img');
     if (logo) $('pd-logo').src = logo.src;
     pdDesligar.push(assinar('produtores', l => { pdTodos = l; pdRender(); }));
-    pdDesligar.push(assinar('produtores/' + pid + '/visitas', l => { pdVisitas = l.filter(naoArquivado); pdRender(); }));
+    pdDesligar.push(assinar('produtores/' + pid + '/visitas', l => { pdVisitas = l.filter(v => naoArquivado(v) && !ehVV(v)); pdRender(); }));
     pdDesligar.push(assinar('produtores/' + pid + '/equipamentos', l => { pdEquip = l.filter(naoArquivado); pdRender(); }));
     pdIr('inicio');
     apFaixas();
@@ -25412,11 +25446,12 @@
       const r = interpretarAnotacao(an.texto, an.criadoEm ? isoDeData(new Date(an.criadoEm)) : hoje), p = daLinha.get(r.produtorId);
       if (p) out.push({ k: 'an:' + an.id, tipo: 'anotacao', p, an, r, txt: 'Anotação: ' + an.texto, ordem: 3 });
     });
+    vvDaLinha(daLinha).forEach(x => out.push(x));
     return out.sort((a, b) => a.ordem - b.ordem || (a.p.nome || '').localeCompare(b.p.nome || ''));
   }
   function resumoDaLinha(l) {
     const n = t => l.filter(x => x.tipo === t).length;
-    return [n('revisao') ? n('revisao') + ' com revisão vencida ou vencendo em 30 dias' : '', n('chamado') ? plural(n('chamado'), 'chamado sem data', 'chamados sem data') : '', n('anotacao') ? plural(n('anotacao'), 'anotação', 'anotações') : ''].filter(Boolean).join(', ');
+    return [n('revisao') ? n('revisao') + ' com revisão vencida ou vencendo em 30 dias' : '', n('chamado') ? plural(n('chamado'), 'chamado sem data', 'chamados sem data') : '', n('anotacao') ? plural(n('anotacao'), 'anotação', 'anotações') : '', n('vv') || n('orc') ? plural(n('vv') + n('orc'), 'visita de venda', 'visitas de venda') : ''].filter(Boolean).join(', ');
   }
   function pintarItensDaLinha(box, l, marcados, aoMudar) {
     box.innerHTML = '';
@@ -25435,7 +25470,8 @@
     let n = 0;
     for (const x of l) {
       const b = { status: 'agendada', agendadaPara: base.data, agendadaPeriodo: base.periodo || '', agendadaHora: '', tecnicoId: base.tecnicoId || null };
-      if (x.tipo === 'chamado') await gravarAgendamento(x.p.id, x.o, { ...b, tipo: tipoOS(x.o), categoria: x.o.categoria || 'ordenha', motivo: x.o.motivo || '', urgencia: x.o.urgencia === 'urgente' ? 'urgente' : 'normal' });
+      if (x.tipo === 'vv' || x.tipo === 'orc') await vvAgendarDaLinha(x, b);
+      else if (x.tipo === 'chamado') await gravarAgendamento(x.p.id, x.o, { ...b, tipo: tipoOS(x.o), categoria: x.o.categoria || 'ordenha', motivo: x.o.motivo || '', urgencia: x.o.urgencia === 'urgente' ? 'urgente' : 'normal' });
       else if (x.tipo === 'revisao') {
         const id = 'sg_' + x.p.id + '_' + base.data.replace(/-/g, '');   // o mesmo id da sugestão: não duplica
         await gravarAgendamento(x.p.id, null, { ...b, tipo: 'preventiva', categoria: 'ordenha', motivo: 'Revisão preventiva da ordenhadeira (6 meses).', urgencia: 'normal' }, ordensIndice.some(o => o.id === id) ? {} : { id });
@@ -25703,7 +25739,7 @@
     if (tec) vis.filter(o => osConcluida(o) || statusOS(o) === 'andamento').forEach(o => { const u = ult[o.produtorId]; if (!u || (o.data || '') > (u.data || '')) ult[o.produtorId] = o; });
     const ch = new Set(vis.filter(o => statusOS(o) === 'aberta').map(o => o.produtorId));
     return produtores.filter(p => situacaoDe(p) !== 'inativo' && naoArquivado(p) && (!at || atividadesDoProdutor(p).includes(at)) && (!lin || chaveLinha(p).chave === lin) && (!tec || (tecnicoDaLinha(p) || '') === tec || (!tecnicoDaLinha(p) && produtorDoTecnico(p, tec, ult))))
-      .map(p => ({ p, s: situacaoNoMapa(p, ch) }));
+      .map(p => ({ p, s: { ...situacaoNoMapa(p, ch), vv: vvDoProdutor(p.id) } }));
   }
   function abrirMapa() {
     encherSelect($('mp-ativ'), [['', 'Todas as atividades']].concat(ATIVIDADES.map(a => [a.id, a.nome])), $('mp-ativ').value || '');
@@ -25742,7 +25778,7 @@
     mpMapa.invalidateSize();
     mpPinos.clearLayers();
     com.forEach(({ p, s }) => {
-      const ic = L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28], html: '<div class="mp-pino ' + s.cls + '"><span>' + MP_SIT[s.cls][0] + '</span></div><div class="mp-rot">' + s.rot + '</div>' });
+      const ic = L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28], html: '<div class="mp-pino ' + s.cls + '"><span>' + MP_SIT[s.cls][0] + '</span></div>' + (s.vv ? '<div class="mp-vv">' + iconeHtml('shopping-cart') + '</div>' : '') + '<div class="mp-rot">' + s.rot + '</div>' });
       L.marker([Number(p.lat), Number(p.lng)], { icon: ic, title: (p.nome || '') + ': ' + s.txt, alt: (p.nome || '') + ': ' + s.txt, keyboard: true }).bindPopup(() => balaoDoMapa(p, s)).addTo(mpPinos);
     });
     if (enquadrar && com.length) mpMapa.fitBounds(L.latLngBounds(com.map(x => [Number(x.p.lat), Number(x.p.lng)])), { padding: [36, 36], maxZoom: 14 });
@@ -25750,11 +25786,13 @@
   function balaoDoMapa(p, s) {
     const d = document.createElement('div'); d.className = 'mp-pop';
     const n = document.createElement('b'); n.textContent = p.nome || 'Produtor';
-    const t = document.createElement('div'); t.textContent = [localDoProdutor(p), s.txt].filter(Boolean).join(' · ');
+    const t = document.createElement('div'); t.textContent = [localDoProdutor(p), s.txt, s.vv ? vvMapaTxt(s.vv) : ''].filter(Boolean).join(' · ');
     const ac = document.createElement('div'); ac.className = 'mp-pop-ac';
     const b = (txt, fn) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = txt; x.addEventListener('click', fn); ac.appendChild(x); };
     b('Ficha', () => openProdutor(p.id, { voltar: 'mapa' }));
-    if (podeLancar('visitas')) b('Agendar', () => abrirAgendar({ produtorId: p.id, fixo: true, voltar: 'mapa' }));
+    if (podeLancar('visitas')) b('Agendar', () => abrirAgendar({ produtorId: p.id, fixo: true, voltar: 'mapa', escolha: true }));
+    else if (podeLancar('vendas')) b('Agendar', () => abrirVV(null, { produtorId: p.id, modo: 'dia' }));
+    if (s.vv) b('Visita de venda', () => abrirVV(s.vv));
     b('Como chegar', () => abrirChegar(p.id));
     d.append(n, t, ac);
     return d;
@@ -26873,6 +26911,539 @@
   $('ini-sem-assin').addEventListener('click', () => abrirSemAssin(viewerId));
 
   // =====================================================================
+  // VISITA DE VENDA: usa a estrutura da OS (tipo 'visitavenda', campo visitaVenda) para entrar na agenda, mas não é manutenção:
+  // osVisiveis(), o painel, o plano preventivo e a ficha não a enxergam. Nenhum custo é guardado nela: só o nome e a quantidade.
+  // visitaVenda: { objetivo, produtos: [{ catId, pecaId, descricao, codigo, qtd }], orcamentoId, obs, resultado }
+  // resultado: { tipo: 'vendeu' | 'orcamento' | 'pensar' | 'nao', vendaId, orcamentoId, voltaId, voltaPara, motivo, texto, em, por }
+  // =====================================================================
+  const VV_OBJETIVOS = { apresentar: 'Apresentar produto', levarorc: 'Levar orçamento', retorno: 'Retorno de orçamento', demo: 'Demonstração', posvenda: 'Pós-venda' };
+  const VV_MOTIVOS = { preco: 'Preço', jatem: 'Já tem', dinheiro: 'Sem dinheiro agora', comprou: 'Comprou de outro', outro: 'Outro' };
+  const VV_RESULTADOS = { vendeu: 'Vendeu', orcamento: 'Fez orçamento', pensar: 'Vai pensar', nao: 'Não vendeu' };
+  function vvIcone() { return iconeHtml('shopping-cart', 'vv-ic'); }
+  const vvDe = o => (o && o.visitaVenda) || {};
+  const vvRes = o => vvDe(o).resultado || null;
+  function vvObjetivo(o) { return VV_OBJETIVOS[vvDe(o).objetivo] || ''; }
+  function vvVendedor(o) { return o.tecnicoId || o.criadoPor || null; }
+  const vvMotivoTxt = r => r.motivo === 'outro' ? (r.texto || 'Outro') : VV_MOTIVOS[r.motivo] || '';
+  const vvProdTxt = o => (vvDe(o).produtos || []).map(p => (Number(p.qtd) > 1 ? fmtQtd(p.qtd) + ' ' : '') + p.descricao).join(', ');
+  function vvResTxt(o) {
+    const r = vvRes(o);
+    if (!r) return '';
+    if (r.tipo === 'nao') return 'Não vendeu' + (vvMotivoTxt(r) ? ': ' + vvMotivoTxt(r) : '');
+    if (r.tipo === 'pensar') return 'Vai pensar' + (r.voltaPara ? ' · volta em ' + fmtDate(r.voltaPara) : r.voltaId ? ' · volta sem data' : '');
+    return VV_RESULTADOS[r.tipo] || '';
+  }
+  function vvResumo(o) { return [vvResTxt(o), vvProdTxt(o), vvDe(o).obs].filter(Boolean).join(' · '); }
+  // quem tem Vendas vê as dele (ou todas); sem vendas:2 a visita não aparece em lugar nenhum
+  function vvLer() {
+    if (acesso.estado !== 'ativo' || !podeVer('vendas')) return [];
+    const ids = new Set(produtores.map(p => p.id));
+    return ordensIndice.filter(o => ehVV(o) && !o.arquivado && ids.has(o.produtorId) && (!acesso.soProprias || ehAdmin() || o.tecnicoId === viewerId || o.criadoPor === viewerId));
+  }
+  function vvVisiveis() { return podeLancar('vendas') ? vvLer() : []; }
+  // as de hoje, as em andamento e as que passaram do dia (a visita de venda não entra nas OS atrasadas)
+  function vvDoDia() {
+    const hoje = todayISO();
+    return vvVisiveis().filter(o => statusOS(o) === 'andamento' || (statusOS(o) === 'agendada' && o.agendadaPara && o.agendadaPara <= hoje)).sort((a, b) => dataRefOS(a).localeCompare(dataRefOS(b)) || porTurno(a, b));
+  }
+  function vvDaSemana() { const hoje = todayISO(), ate = addDaysISO(hoje, 7); return vvVisiveis().filter(o => statusOS(o) === 'agendada' && o.agendadaPara > hoje && o.agendadaPara <= ate); }
+  function vvDoProdutor(pid) { return vvVisiveis().filter(o => o.produtorId === pid && osAtiva(o)).sort((a, b) => (a.agendadaPara || '9').localeCompare(b.agendadaPara || '9'))[0] || null; }
+  function vvMapaTxt(o) { return 'Visita de venda' + (o.agendadaPara ? ' em ' + ddmmISO(o.agendadaPara) : ' sem data'); }
+  function podeEditarVV(o) { return !o._res && (podeEditarRegistro('vendas', o.criadoPor) || (podeLancar('vendas') && !!viewerId && o.tecnicoId === viewerId)); }
+
+  // ---------- gravar ----------
+  function vvNova(pid, campos, id, hist, extra) {
+    const agora = Date.now(), p = produtorPorId(pid) || {};
+    const doc = {
+      numero: proximoNumeroOS(), tipo: 'visitavenda', data: todayISO(), urgencia: 'normal', agendadaPara: null, agendadaPeriodo: '', agendadaHora: '', horaInicio: '', horaFim: '', km: null,
+      equipamentos: [], equipamentosNomes: {}, defeito: '', descricao: '', pecas: [], totalPecas: 0, maoDeObra: 0, total: 0, fotos: [], assinatura: null, revisao: null, duracaoMin: null,
+      ...campos, ...(extra || {}), criadoPor: viewerId || null, criadoEm: agora, historico: [{ acao: hist || 'criou', status: campos.status, por: viewerId || null, em: agora }]
+    };
+    gravarOS(pid, id, doc);
+    registrarAtividade('criou', 'os', id, (p.nome || '') + ' · visita de venda', OS_STATUS[doc.status]);
+    return { ...doc, id, produtorId: pid, produtorNome: p.nome || '' };
+  }
+  function vvMudar(o, mudancas, acao) {
+    const agora = Date.now(), p = produtorPorId(o.produtorId) || {};
+    const m = { ...mudancas, atualizadoPor: viewerId || null, atualizadoEm: agora, historico: (o.historico || []).concat([{ acao, status: mudancas.status || statusOS(o), por: viewerId || null, em: agora }]).slice(-30) };
+    const { id, produtorId, produtorNome, produtorLocal, ...base } = o;
+    gravarOS(o.produtorId, o.id, { ...base, ...m }, m);
+    registrarAtividade(acao, 'os', o.id, (p.nome || '') + ' · visita de venda');
+    return { ...o, ...m };
+  }
+  const vvPorId = id => ordensIndice.find(o => o.id === id) || null;
+  // conclui com o resultado (hora do fim automática, como na OS)
+  function vvConcluir(o, resultado) {
+    const st = statusOS(o), agora = Date.now(), emAndamento = st === 'andamento';
+    const data = emAndamento && o.data ? o.data : todayISO();
+    const horaFim = o.horaFim || (o.horaInicio && data === todayISO() ? horaAgora() : '');
+    return vvMudar(o, {
+      status: 'concluida', data, horaFim, duracaoMin: duracaoMin(o.horaInicio, horaFim), tecnicoId: o.tecnicoId || viewerId || null, concluidaEm: agora, concluidaPor: viewerId || null,
+      visitaVenda: { ...vvDe(o), resultado: { tipo: resultado.tipo, vendaId: null, orcamentoId: null, voltaId: null, voltaPara: null, motivo: '', texto: '', ...resultado, em: agora, por: viewerId || null } }
+    }, 'concluiu');
+  }
+  // a Venda rápida (ou o formulário) salvou a venda desta visita
+  function vvVendeu(osId, vendaId, registro) {
+    const o = vvPorId(osId);
+    if (!o) return;
+    const orc = orcamentosTodos.find(x => x.id === vvDe(o).orcamentoId);
+    vvConcluir(o, { tipo: 'vendeu', vendaId });
+    if (orc && !orc.vendaId && ORC_ABERTOS.includes(situacaoOrc(orc)) && podeEditarRegistro('vendas', orcAutor(orc))) {
+      confirmar('O ' + numOrc(orc.numero) + ' estava ligado a esta visita. Marcar como aprovado com esta venda?', 'Marcar aprovado').then(ok => {
+        if (ok) gravar('update', 'orcamentos/' + orc.id, { situacao: 'aprovado', vendaId, aprovadoEm: todayISO(), atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
+      });
+    }
+  }
+  function vvOrcou(osId, orcId) { const o = vvPorId(osId); if (o) vvConcluir(o, { tipo: 'orcamento', orcamentoId: orcId }); }
+
+  // ---------- a janela ----------
+  var vv = null;
+  montarPickerProdutor({ inputId: 'vv-prod-busca', listaId: 'vv-prod-lista', get: () => (vv ? vv.pid : null), set: id => {
+    if (!vv) return;
+    vv.pid = id;
+    if (id && !vv.ativTocada) vv.ativ.set(atividadeSugerida(id));
+    vvPintar(); vvPintarOrc();
+  } });
+  function abrirVV(o, op = {}) {
+    if (o ? !podeVer('vendas') : !podeLancar('vendas')) { avisar('Você não tem permissão para visitas de venda.'); return; }
+    o = o ? vvPorId(o.id) || o : null;
+    const p = produtorPorId(o ? o.produtorId : op.produtorId), d = vvDe(o), st = o ? statusOS(o) : '';
+    vv = {
+      o, pid: p ? p.id : null, fixo: !!p, modo: op.modo || (st === 'aberta' ? 'semdata' : st === 'agendada' ? 'dia' : st ? 'agora' : 'agora'),
+      data: (o && o.agendadaPara) || op.data || '', outra: false, periodo: o ? (horaDaOS(o) ? 'hora' : periodoDaOS(o)) : '', hora: (o && horaDaOS(o)) || '',
+      objetivo: d.objetivo || op.objetivo || '', produtos: clonar(d.produtos || op.produtos || []), orcId: d.orcamentoId || op.orcamentoId || '', ativTocada: !!o, res: '', kmValor: o && o.kmAproximado ? Number(o.km) : null
+    };
+    vv.ativ = campoUmaAtividade($('vv-ativ'), o ? atividadeDe(o) : op.atividade || atividadeSugerida(vv.pid), () => { if (vv) vv.ativTocada = true; });
+    $('vv-prod-busca').value = '';
+    $('vv-obs').value = d.obs || '';
+    $('vv-ini').value = (o && o.horaInicio) || '';
+    $('vv-fim').value = (o && o.horaFim) || '';
+    $('vv-km').value = o && temValor(o.km) ? numTxt(o.km) : '';
+    $('vv-km-dica').textContent = o && o.kmAproximado ? 'Aproximado, pelo GPS. Pode corrigir.' : '';
+    $('vv-data').value = ''; $('vv-volta-data').value = ''; $('vv-outro-txt').value = '';
+    vvVendedores((o && o.tecnicoId) || viewerId);
+    vvPintar();
+    $('modal-vv').hidden = false;
+    $('modal-vv').querySelector('.modal-sheet').scrollTop = 0;
+    comVendas(vvPintarOrc);
+    if (!vv.pid) setTimeout(() => $('vv-prod-busca').focus(), 80);
+    if (o && st === 'andamento') vvCalcularKm();
+  }
+  function vvFechar() { vv = null; $('modal-vv').hidden = true; }
+  // quem pode fazer visita de venda (o Administrador escolhe; os outros marcam para si)
+  function vvVendedores(atual) {
+    const sel = $('vv-vend');
+    $('vv-vend-field').hidden = !ehAdmin();
+    const l = usuariosLista.filter(u => u.situacao === 'ativo' && u.papel !== 'tela' && (u.papel === 'admin' || u.dono || permDoUsuario(u).vendas >= 2)).map(u => [u.id, nomeReal(u.id) || 'Sem nome']);
+    if (atual && !l.some(([id]) => id === atual)) l.push([atual, nomeReal(atual) || 'Vendedor']);
+    encherSelect(sel, l.sort((a, b) => a[1].localeCompare(b[1])), atual || '');
+  }
+  function vvPintarOrc() {
+    if (!vv || $('modal-vv').hidden) return;
+    const l = orcamentosTodos.filter(x => naoArquivado(x) && x.produtorId === vv.pid && (x.id === vv.orcId || ORC_ABERTOS.includes(situacaoOrc(x))) && (!acesso.soProprias || ehAdmin() || orcAutor(x) === viewerId || x.id === vv.orcId))
+      .sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
+    $('vv-orc-field').hidden = !l.length;
+    encherSelect($('vv-orc'), [['', 'Nenhum']].concat(l.map(x => [x.id, numOrc(x.numero) + ' · ' + fmtDate(x.data) + ' · ' + fmt(Number(x.total) || 0)])), vv.orcId);
+  }
+  function vvPintar() {
+    const a = vv;
+    if (!a) return;
+    const o = a.o, st = o ? statusOS(o) : '', fechada = !!o && !osAtiva(o), pode = !o || podeEditarVV(o), p = a.pid ? produtorPorId(a.pid) : null;
+    $('vv-titulo').textContent = o ? 'Visita de venda' : 'Nova visita de venda';
+    $('vv-sub').textContent = [a.fixo && p ? p.nome : '', a.fixo && p ? localDoProdutor(p) : '', o ? OS_STATUS[st] + (st === 'agendada' || fechada ? ' · ' + fmtDate(dataRefOS(o)) : '') + (turnoTxt(o) && st === 'agendada' ? ' · ' + turnoTxt(o) : '') : ''].filter(Boolean).join(' · ');
+    $('vv-campos').disabled = fechada || !pode;
+    $('vv-prod-field').hidden = a.fixo;
+    $('vv-modo-field').hidden = fechada || st === 'andamento';
+    $('vv-modo').querySelectorAll('button').forEach(b => { const on = b.dataset.m === a.modo; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $('vv-dia-field').hidden = fechada || a.modo !== 'dia';
+    const q = $('vv-quando'), lista = chipsQuando(), naLista = lista.some(([d]) => d === a.data), outraOn = a.outra || (!!a.data && !naLista);
+    q.innerHTML = '';
+    lista.forEach(([d, t]) => chipAg(q, t, !a.outra && d === a.data, () => { a.data = d; a.outra = false; vvPintar(); }));
+    chipAg(q, outraOn && a.data && !naLista ? 'Outra data: ' + ddmmISO(a.data) : 'Outra data', outraOn, () => { a.outra = true; vvPintar(); setTimeout(() => { const i = $('vv-data'); try { i.showPicker(); } catch (e) { i.focus(); } }, 30); });
+    $('vv-data').hidden = !outraOn; $('vv-data').min = todayISO();
+    if (outraOn && a.data && !naLista) $('vv-data').value = a.data;
+    const per = $('vv-periodo');
+    per.innerHTML = '';
+    [['manha', 'Manhã'], ['tarde', 'Tarde'], ['hora', 'Hora'], ['', 'Sem horário']].forEach(([k, t]) => chipAg(per, t, a.periodo === k, () => { a.periodo = k; vvPintar(); }));
+    $('vv-hora').hidden = a.periodo !== 'hora'; $('vv-hora').value = a.hora || '';
+    const ob = $('vv-objetivo');
+    ob.innerHTML = '';
+    Object.entries(VV_OBJETIVOS).forEach(([k, t]) => chipAg(ob, t, a.objetivo === k, () => { a.objetivo = a.objetivo === k ? '' : k; vvPintar(); }, 'var(--s-comercial)'));
+    const box = $('vv-produtos');
+    box.innerHTML = '';
+    a.produtos.forEach((x, i) => {
+      const l = document.createElement('div'), t = document.createElement('span'), b = document.createElement('button');
+      l.className = 'vv-prod'; t.textContent = (Number(x.qtd) > 1 ? fmtQtd(x.qtd) + ' × ' : '') + x.descricao;
+      b.type = 'button'; b.textContent = '×'; b.setAttribute('aria-label', 'Tirar ' + x.descricao);
+      b.addEventListener('click', () => { a.produtos.splice(i, 1); vvPintar(); });
+      l.append(t, b);
+      box.appendChild(l);
+    });
+    $('vv-exec').hidden = !(st === 'andamento' || st === 'concluida');
+    $('vv-res-bloco').hidden = !o || fechada || !pode;
+    $('vv-res').querySelectorAll('button').forEach(b => { const on = b.dataset.r === a.res; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $('vv-pensar').hidden = a.res !== 'pensar';
+    $('vv-nao').hidden = a.res !== 'nao';
+    $('vv-salvar').hidden = fechada || !pode;
+    $('vv-salvar').textContent = st === 'andamento' ? 'Salvar' : a.modo === 'agora' ? (o ? 'Iniciar' : 'Começar a visita') : o && ((a.modo === 'dia' && st === 'agendada') || (a.modo === 'semdata' && st === 'aberta')) ? 'Salvar' : a.modo === 'dia' ? 'Agendar' : 'Guardar';
+    vvPintarResultado(fechada && st === 'concluida' ? o : null);
+    $('vv-rodape').hidden = !o || !pode;
+    const r = vvRes(o);
+    $('vv-cancelar').hidden = fechada;
+    $('vv-reabrir').hidden = !fechada || (!!r && r.tipo !== 'nao' && r.tipo !== 'pensar');   // com venda ou orçamento feito, não reabre
+    $('vv-excluir').hidden = !o || !podeEditarRegistro('vendas', o.criadoPor);
+  }
+  function vvPintarResultado(o) {
+    const box = $('vv-resultado');
+    box.hidden = !o;
+    box.innerHTML = '';
+    if (!o) return;
+    const r = vvRes(o), t = document.createElement('b'), venda = vvVendaDe(o), orc = r && r.orcamentoId ? orcamentosTodos.find(x => x.id === r.orcamentoId) : null;
+    t.textContent = vvResTxt(o) || 'Concluída';
+    box.appendChild(t);
+    const botao = (txt, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao'; b.textContent = txt; b.addEventListener('click', fn); box.appendChild(b); };
+    if (venda) botao('Ver a venda', () => { vvFechar(); abrirVendaDetalhe(venda.id, currentProdutorId ? 'produtor' : 'vendas'); });
+    if (orc) botao('Ver o orçamento', () => { vvFechar(); abrirOrcamento(orc.id, currentProdutorId ? 'produtor' : 'orcamentos'); });
+    const volta = r && r.voltaId ? vvPorId(r.voltaId) : null;
+    if (volta) botao('Ver a próxima visita', () => abrirVV(volta));
+  }
+  $('vv-modo').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { if (vv) { vv.modo = b.dataset.m; vvPintar(); } }));
+  $('vv-data').addEventListener('change', () => { if (vv) { vv.data = $('vv-data').value || ''; vv.outra = true; vvPintar(); } });
+  $('vv-hora').addEventListener('change', () => { if (vv) vv.hora = $('vv-hora').value || ''; });
+  $('vv-orc').addEventListener('change', () => { if (vv) vv.orcId = $('vv-orc').value; });
+  $('vv-add').addEventListener('click', () => abrirCatalogo({ onde: 'visita', titulo: 'Produto de interesse', atividade: vv ? vv.ativ.get() : null, aoEscolher: x => {
+    if (!vv) return;
+    const desc = x.avulsa ? String(x.texto || '').trim() : nomeItemCatalogo(x);
+    if (!desc) { avisar('Escreva o nome do produto na busca antes de tocar em "Peça avulsa".'); return; }
+    if (!vv.produtos.some(y => y.descricao === desc)) vv.produtos.push({ catId: x.avulsa ? null : x.id || null, pecaId: x.pecaId || null, descricao: desc, codigo: x.codigo || '', qtd: 1 });
+    vvPintar();
+  } }));
+  $('vv-fechar').addEventListener('click', vvFechar);
+  // km automático: o mesmo da OS (só se a pessoa ligou), do ponto anterior do dia até o produtor
+  async function vvCalcularKm() {
+    const a = vv;
+    if (!a || !kmLigado() || $('vv-km').value.trim() !== '' || (a.o && a.o.data && a.o.data !== todayISO())) return;
+    const p = produtorPorId(a.pid);
+    let dest = p && p.lat != null && p.lng != null ? { lat: Number(p.lat), lng: Number(p.lng) } : null;
+    try { dest = dest || await ondeEstou(); } catch (e) { if (vv === a) $('vv-km-dica').textContent = 'Sem GPS agora: digite o km, se quiser.'; return; }
+    if (vv !== a) return;
+    a.destino = dest;
+    const antes = pontosDoDia().filter(x => x.osId !== a.o.id), ult = antes[antes.length - 1];
+    if (!ult) { $('vv-km-dica').textContent = 'Primeiro ponto do dia: o km começa a contar daqui.'; return; }
+    a.kmValor = Math.round(distKm(ult, dest) * KM_FATOR * 10) / 10;
+    $('vv-km').value = numTxt(a.kmValor);
+    $('vv-km-dica').textContent = 'Aproximado: linha reta × 1,3' + (ult.nome ? ', desde ' + ult.nome : '') + '. Confira e corrija, se precisar.';
+  }
+  function vvGuardarPonto(a) {
+    if (!a.destino || !kmLigado() || !a.o) return;
+    const l = pontosDoDia(), p = produtorPorId(a.pid);
+    if (l.some(x => x.osId === a.o.id)) return;
+    l.push({ ...a.destino, nome: (p && p.nome) || '', osId: a.o.id, em: Date.now() });
+    gravarLS(KM_DIA_KEY, { data: todayISO(), pontos: l });
+  }
+  // o que está na janela, no formato da OS
+  function vvCampos() {
+    const a = vv, ativ = a.ativ.get(), orc = orcamentosTodos.find(x => x.id === a.orcId), st = a.o ? statusOS(a.o) : '';
+    const c = {
+      categoria: ativ === 'leite' ? '' : ativ, atividade: ativ, motivo: 'Visita de venda' + (VV_OBJETIVOS[a.objetivo] ? ': ' + VV_OBJETIVOS[a.objetivo].toLowerCase() : ''),
+      tecnicoId: (ehAdmin() && $('vv-vend').value) || (a.o && a.o.tecnicoId) || viewerId || null,
+      visitaVenda: { objetivo: a.objetivo, produtos: a.produtos, orcamentoId: a.orcId || null, orcamentoNumero: orc ? orc.numero || null : (a.orcId ? vvDe(a.o).orcamentoNumero || null : null), obs: $('vv-obs').value.trim(), resultado: vvRes(a.o) }
+    };
+    if (st === 'andamento') {
+      c.horaInicio = $('vv-ini').value || ''; c.horaFim = $('vv-fim').value || ''; c.duracaoMin = duracaoMin(c.horaInicio, c.horaFim);
+      c.km = $('vv-km').value.trim() !== '' ? parseNum($('vv-km').value) : null;
+      c.kmAproximado = a.kmValor != null && c.km != null && Math.abs(c.km - a.kmValor) < 0.001;
+    }
+    return c;
+  }
+  function vvQuando(c) {
+    const a = vv;
+    if (a.modo === 'agora') return { ...c, status: 'andamento', data: todayISO(), agendadaPara: (a.o && a.o.agendadaPara) || todayISO(), horaInicio: c.horaInicio || horaAgora() };
+    if (a.modo === 'semdata') return { ...c, status: 'aberta', agendadaPara: null, agendadaPeriodo: '', agendadaHora: '' };
+    return { ...c, status: 'agendada', agendadaPara: a.data, agendadaPeriodo: a.periodo === 'manha' || a.periodo === 'tarde' ? a.periodo : '', agendadaHora: a.periodo === 'hora' ? a.hora : '' };
+  }
+  $('vv-salvar').addEventListener('click', () => {
+    const a = vv;
+    if (!a) return;
+    const p = a.pid ? produtorPorId(a.pid) : null, st = a.o ? statusOS(a.o) : '';
+    if (!p) { avisar('Escolha o produtor.'); return; }
+    if (st === 'andamento') { vvMudar(a.o, vvCampos(), 'editou'); vvGuardarPonto(a); vvFechar(); avisoRapido('Visita salva.'); return; }
+    if (a.modo === 'dia' && !a.data) { avisar('Escolha o dia.'); return; }
+    if (a.modo === 'dia' && a.periodo === 'hora' && !horaValida(a.hora)) { avisar('Escolha a hora.'); return; }
+    const c = vvQuando(vvCampos());
+    const salva = a.o ? vvMudar(a.o, c, c.status === st ? 'editou' : { andamento: 'iniciou', agendada: 'agendou', aberta: 'reabriu' }[c.status]) : vvNova(p.id, c, novoId(), c.status === 'aberta' ? 'abriu' : 'criou');
+    garantirAtividadeNoProdutor(p.id, c.atividade);
+    if (a.modo === 'agora') { abrirVV(salva); avisoRapido('Visita começou às ' + c.horaInicio + '.'); return; }
+    vvFechar();
+    if (a.modo === 'dia' && !(a.o && st === 'agendada' && a.o.agendadaPara === c.agendadaPara)) mostrarAgendado(p, c);
+    else avisoRapido(a.modo === 'semdata' ? 'Guardada em "Para agendar".' : 'Visita salva.');
+  });
+
+  // ---------- o resultado, num toque ----------
+  // guarda o que está na janela antes de sair dela
+  function vvGuardarJanela() {
+    const a = vv, o = vvMudar(a.o, vvCampos(), 'editou');
+    vvGuardarPonto(a);
+    return o;
+  }
+  async function vvItens(o) {
+    await carregarCatalogo();
+    const ativ = atividadeDe(o), prods = vvDe(o).produtos || [], orc = orcamentosTodos.find(x => x.id === vvDe(o).orcamentoId);
+    if (!prods.length && orc && Array.isArray(orc.itens)) return { itens: clonar(orc.itens).map(i => ({ ...novoItem(), ...i })), avisos: ['Itens e preços do ' + numOrc(orc.numero) + '.'] };
+    return { itens: prods.map(x => {
+      const c = catDoLancado(x.catId, x.pecaId, x.descricao), q = Number(x.qtd) > 0 ? Number(x.qtd) : 1;
+      return c ? comoEquipSeFor({ ...itemDoCatalogo(c), quantidade: q }, c, ativ) : { ...novoItem(), produto: x.descricao, categoria: categoriaPorPalavra(x.descricao), quantidade: q, precoUnit: 0, precoManual: true, tipoItem: 'produto', avulsaRapida: true };
+    }), avisos: [] };
+  }
+  $('vv-res').querySelectorAll('button').forEach(b => b.addEventListener('click', async () => {
+    if (!vv || !vv.o) return;
+    const r = b.dataset.r;
+    vv.res = r;
+    vvPintar();
+    if (r === 'pensar') { vvPintarVolta(); $('vv-pensar').scrollIntoView({ block: 'nearest' }); return; }
+    if (r === 'nao') { $('vv-nao').scrollIntoView({ block: 'nearest' }); return; }
+    const o = vvGuardarJanela(), a = vv;
+    const { itens, avisos } = await vvItens(o);
+    if (vv !== a) return;
+    vvFechar();
+    if (r === 'vendeu') { abrirVendaRapida({ produtorId: o.produtorId, itens, avisos, atividade: atividadeDe(o), visitaId: o.id }); return; }
+    const orc = orcamentosTodos.find(x => x.id === vvDe(o).orcamentoId && ORC_ABERTOS.includes(situacaoOrc(x)));
+    const voltarPara = currentProdutorId === o.produtorId ? 'produtor' : 'orcamentos';
+    if (orc && podeEditarRegistro('vendas', orcAutor(orc))) abrirFormOrcamento(orc, { voltarPara, visitaId: o.id });
+    else abrirFormOrcamento(null, { produtorId: o.produtorId, itens: itens.map(({ avulsaRapida, ...x }) => x), atividade: atividadeDe(o), voltarPara, visitaId: o.id });
+  }));
+  // Vai pensar: cria outra visita de venda (id fixo: sem internet ou em dois aparelhos, continua sendo uma só)
+  function vvPintarVolta() {
+    const box = $('vv-volta');
+    box.innerHTML = '';
+    [7, 15, 30].forEach(n => chipAg(box, n + ' dias', false, () => vvPensar(diaUtilEmDiante(addDaysISO(todayISO(), n)))));
+    chipAg(box, 'Escolher data', false, () => { $('vv-volta-outra').hidden = false; $('vv-volta-data').min = addDaysISO(todayISO(), 1); const i = $('vv-volta-data'); try { i.showPicker(); } catch (e) { i.focus(); } });
+    chipAg(box, 'Sem data', false, () => vvPensar(''));
+    $('vv-volta-outra').hidden = true;
+  }
+  function vvPensar(data) {
+    if (!vv || !vv.o) return;
+    const o = vvGuardarJanela(), d = vvDe(o), id = 'vvv_' + o.id, ja = vvPorId(id);
+    const campos = { status: data ? 'agendada' : 'aberta', agendadaPara: data || null, agendadaPeriodo: '', agendadaHora: '', categoria: o.categoria || '', atividade: atividadeDe(o), tecnicoId: o.tecnicoId || viewerId || null,
+      motivo: 'Visita de venda: ' + VV_OBJETIVOS.retorno.toLowerCase(), visitaVenda: { objetivo: 'retorno', produtos: clonar(d.produtos || []), orcamentoId: d.orcamentoId || null, orcamentoNumero: d.orcamentoNumero || null, obs: d.obs || '', resultado: null } };
+    if (!d.orcamentoId) { campos.visitaVenda.objetivo = d.objetivo || ''; campos.motivo = 'Visita de venda' + (VV_OBJETIVOS[d.objetivo] ? ': ' + VV_OBJETIVOS[d.objetivo].toLowerCase() : ''); }
+    if (!ja) vvNova(o.produtorId, campos, id, 'criou', { retornoDe: o.id });
+    else if (osAtiva(ja) || statusOS(ja) === 'cancelada') vvMudar(ja, { ...campos, arquivado: false }, 'agendou');
+    vvConcluir(o, { tipo: 'pensar', voltaId: id, voltaPara: data || null });
+    vvFechar();
+    avisoRapido(data ? 'Volta marcada: ' + DIAS_CURTO[diaSemanaISO(data)].toLowerCase() + ' ' + ddmmISO(data) + '.' : 'A volta ficou em "Para agendar".');
+  }
+  $('vv-volta-ok').addEventListener('click', () => { const d = $('vv-volta-data').value; if (!(d >= todayISO())) { avisar('Escolha a data da volta.'); return; } vvPensar(d); });
+  // Não vendeu: o motivo conclui
+  Object.entries(VV_MOTIVOS).forEach(([k, t]) => chipAg($('vv-motivos'), t, false, () => {
+    $('vv-outro').hidden = k !== 'outro';
+    if (k === 'outro') { $('vv-outro-txt').focus(); return; }
+    vvNaoVendeu(k, '');
+  }));
+  function vvNaoVendeu(motivo, texto) {
+    if (!vv || !vv.o) return;
+    vvConcluir(vvGuardarJanela(), { tipo: 'nao', motivo, texto });
+    vvFechar();
+    $('vv-outro').hidden = true;
+    avisoRapido('Visita concluída.');
+  }
+  $('vv-outro-ok').addEventListener('click', () => { const t = $('vv-outro-txt').value.trim(); if (!t) { avisar('Escreva o motivo.'); return; } vvNaoVendeu('outro', t); });
+  $('vv-cancelar').addEventListener('click', async () => {
+    const a = vv;
+    if (!a || !a.o || !(await confirmar('Cancelar esta visita de venda?', 'Cancelar a visita'))) return;
+    vvMudar(a.o, { status: 'cancelada', canceladaMotivo: 'Visita de venda cancelada', canceladaEm: Date.now(), canceladaPor: viewerId || null }, 'cancelou');
+    vvFechar();
+  });
+  $('vv-reabrir').addEventListener('click', async () => {
+    const a = vv;
+    if (!a || !a.o || !(await confirmar('Reabrir esta visita? O resultado sai e você marca de novo.', 'Reabrir'))) return;
+    abrirVV(vvMudar(a.o, { status: 'andamento', horaFim: '', visitaVenda: { ...vvDe(a.o), resultado: null } }, 'reabriu'));
+  });
+  $('vv-excluir').addEventListener('click', async () => {
+    const a = vv;
+    if (!a || !a.o) return;
+    const o = a.o, nome = nomeProdutorPid(o.produtorId);
+    const r = await removerRegistro({ modulo: 'vendas', caminho: 'produtores/' + o.produtorId + '/visitas/' + o.id, criadoPor: o.criadoPor, rotulo: 'a visita de venda de ' + nome,
+      tipo: 'os', alvoId: o.id, alvoNome: nome + ' · visita de venda', aoExcluir: () => deleteVisita(o.produtorId, o.id) });
+    if (r === 'arquivado') gravar('update', 'ordens/' + o.id, { arquivado: true });
+    if (r) vvFechar();
+  });
+
+  // ---------- onde ela nasce ----------
+  $('ag-e-venda').addEventListener('click', () => {
+    if (!ag) return;
+    const pid = ag.pid;
+    ag = null;
+    $('modal-agendar').hidden = true;
+    abrirVV(null, { produtorId: pid, modo: 'dia' });
+  });
+  $('vr-agendar').addEventListener('click', () => {
+    if (!vr) return;
+    const o = vr;
+    vr = null;
+    $('modal-vr').hidden = true;
+    abrirVV(null, { produtorId: o.pid, modo: 'dia', atividade: o.ativ ? o.ativ.get() : null,
+      produtos: o.itens.filter(i => String(i.produto || '').trim()).map(i => ({ catId: i.catId || null, pecaId: i.pecaId || null, descricao: i.produto, codigo: i.codigo || '', qtd: Number(i.quantidade) || 1 })) });
+  });
+
+  // ---------- onde ela aparece ----------
+  function vvAcoes(box, o) {
+    const p = produtorPorId(o.produtorId), d = document.createElement('div'), ac = document.createElement('div');
+    d.className = 'hj-extra'; ac.className = 'hj-acoes';
+    const botao = (txt, fn, primaria, rotulo) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao' + (primaria ? ' primaria' : ''); b.textContent = txt; b.setAttribute('aria-label', rotulo); b.addEventListener('click', fn); ac.appendChild(b); };
+    const nome = (p && p.nome) || '';
+    if (p && linksChegar(p)) botao('Como chegar', () => abrirChegar(p.id), false, 'Como chegar em ' + nome);
+    if (p) botao('Avisar', () => mandarWhatsProdutor(p, msgPassoHoje(p, o)), false, 'Avisar ' + nome + ' no WhatsApp');
+    if (podeEditarVV(o)) {
+      if (statusOS(o) === 'agendada') botao('Iniciar', () => { const n = vvMudar(o, { status: 'andamento', data: todayISO(), horaInicio: o.horaInicio || horaAgora(), tecnicoId: o.tecnicoId || viewerId || null }, 'iniciou'); abrirVV(n); }, false, 'Iniciar a visita de venda de ' + nome);
+      botao('Concluir', () => { abrirVV(o); setTimeout(() => $('vv-res-bloco').scrollIntoView({ block: 'center' }), 80); }, true, 'Concluir a visita de venda de ' + nome);
+    }
+    d.appendChild(ac);
+    box.appendChild(d);
+  }
+  // Início de quem não é da manutenção (o vendedor)
+  function vvPintarInicio(foco) {
+    const l = foco ? [] : vvDoDia().concat(vvDaSemana()).filter(daAtividade), box = $('ini-vv-lista'), hoje = todayISO();
+    $('ini-vv').hidden = !l.length;
+    box.innerHTML = '';
+    l.slice(0, 8).forEach(o => { box.appendChild(cartaoOS(o, 'home')); if (statusOS(o) === 'andamento' || o.agendadaPara <= hoje) vvAcoes(box, o); });
+  }
+  var vvVerTodas = false;
+  function vvPintarAbertas() {
+    const l = vvVisiveis().filter(o => osAtiva(o) && daAtividade(o)).sort((a, b) => (a.agendadaPara || '9').localeCompare(b.agendadaPara || '9') || porTurno(a, b)), box = $('vv-abertas-lista');
+    $('vv-abertas').hidden = !l.length;
+    box.innerHTML = '';
+    l.slice(0, vvVerTodas ? l.length : 3).forEach(o => box.appendChild(cartaoOS(o, 'ordens')));
+    $('vv-abertas-mais').hidden = l.length <= 3;
+    $('vv-abertas-mais').textContent = vvVerTodas ? 'Ver menos' : 'Ver todas (' + l.length + ')';
+  }
+  $('vv-abertas-mais').addEventListener('click', () => { vvVerTodas = !vvVerTodas; vvPintarAbertas(); });
+  function vvAoMudar() {
+    if (document.body.dataset.view === 'vendas') { vvPintarAbertas(); vvPintarResumo(); }
+    if (currentProdutorId) vvPintarFicha(currentProdutorId);
+    vvPintarPainel();
+  }
+  // ficha → Compras: o histórico das visitas de venda
+  function vvPintarFicha(pid) {
+    const l = vvLer().filter(o => o.produtorId === pid).sort((a, b) => (osAtiva(b) - osAtiva(a)) || dataRefOS(b).localeCompare(dataRefOS(a)) || (b.criadoEm || 0) - (a.criadoEm || 0)), box = $('ficha-vv-lista');
+    $('ficha-vv').hidden = !l.length;
+    box.innerHTML = '';
+    l.slice(0, 30).forEach(o => {
+      const b = document.createElement('button'), t = document.createElement('b'), s = document.createElement('span'), st = statusOS(o);
+      b.type = 'button'; b.className = 'sa-item';
+      t.textContent = [fmtDate(dataRefOS(o)), st === 'concluida' ? vvResTxt(o) || 'Concluída' : st === 'aberta' ? 'Sem data' : OS_STATUS[st]].join(' · ');
+      s.textContent = [vvObjetivo(o), vvProdTxt(o), nomeReal(vvVendedor(o)) || '', vvDe(o).obs].filter(Boolean).join(' · ');
+      b.append(t, s);
+      b.addEventListener('click', () => abrirVV(o));
+      box.appendChild(b);
+    });
+  }
+
+  // ---------- Montar o dia da linha: visitas sem data, "vai pensar" e orçamentos em aberto ----------
+  function vvDaLinha(daLinha) {
+    if (!podeLancar('vendas')) return [];
+    const out = [], ativas = new Set(), todas = vvVisiveis();
+    todas.forEach(o => {
+      if (!osAtiva(o)) return;
+      ativas.add(o.produtorId);
+      const p = daLinha.get(o.produtorId);
+      if (p && statusOS(o) === 'aberta') out.push({ k: 'vv:' + o.id, tipo: 'vv', p, o, txt: (o.retornoDe ? 'Visita de venda (vai pensar)' : 'Visita de venda') + (vvProdTxt(o) ? ': ' + resumoCurto(vvProdTxt(o)) : ''), ordem: 2.5 });
+    });
+    // disse que ia pensar e ficou sem volta marcada
+    const ult = {};
+    todas.filter(osConcluida).forEach(o => { const u = ult[o.produtorId]; if (!u || (o.concluidaEm || 0) > (u.concluidaEm || 0)) ult[o.produtorId] = o; });
+    Object.values(ult).forEach(o => {
+      const p = daLinha.get(o.produtorId), r = vvRes(o);
+      if (p && r && r.tipo === 'pensar' && !ativas.has(p.id)) { ativas.add(p.id); out.push({ k: 'vp:' + o.id, tipo: 'orc', p, de: o, txt: 'Vai pensar desde ' + fmtDate(o.data) + (vvProdTxt(o) ? ': ' + resumoCurto(vvProdTxt(o)) : ''), ordem: 2.6 }); }
+    });
+    orcamentosTodos.forEach(x => {
+      const p = daLinha.get(x.produtorId);
+      if (!p || ativas.has(p.id) || !naoArquivado(x) || !ORC_ABERTOS.includes(situacaoOrc(x)) || (acesso.soProprias && !ehAdmin() && orcAutor(x) !== viewerId)) return;
+      ativas.add(p.id);
+      out.push({ k: 'oc:' + x.id, tipo: 'orc', p, orc: x, txt: numOrc(x.numero) + ' em aberto, de ' + fmtDate(x.data), ordem: 2.7 });
+    });
+    return out;
+  }
+  async function vvAgendarDaLinha(x, b) {
+    if (x.o) { vvMudar(x.o, b, 'agendou'); return; }
+    const d = x.de ? vvDe(x.de) : { objetivo: 'retorno', produtos: [], orcamentoId: x.orc.id, orcamentoNumero: x.orc.numero || null };
+    const ativ = x.de ? atividadeDe(x.de) : atividadeDe(x.orc), obj = x.de && !d.orcamentoId ? d.objetivo || '' : 'retorno';
+    const id = 'vvl_' + (x.de ? x.de.id : x.orc.id) + '_' + b.agendadaPara.replace(/-/g, '');   // agendar de novo no mesmo dia não duplica
+    if (vvPorId(id)) { vvMudar(vvPorId(id), b, 'agendou'); return; }
+    vvNova(x.p.id, { ...b, categoria: ativ === 'leite' ? '' : ativ, atividade: ativ, motivo: 'Visita de venda' + (VV_OBJETIVOS[obj] ? ': ' + VV_OBJETIVOS[obj].toLowerCase() : ''),
+      visitaVenda: { objetivo: obj, produtos: clonar(d.produtos || []), orcamentoId: d.orcamentoId || null, orcamentoNumero: d.orcamentoNumero || null, obs: '', resultado: null } }, id, 'criou', x.de ? { retornoDe: x.de.id } : {});
+  }
+
+  // ---------- números (resumo de vendas e painel da diretoria) ----------
+  // a venda que nasceu da visita, direto ou pelo orçamento que ela gerou
+  function vvVendaDe(o) {
+    const r = vvRes(o) || {}, vale = v => v && !v.arquivado && !v.cancelada;
+    return vendasTodas.find(v => vale(v) && (v.visitaId === o.id || (r.vendaId && v.id === r.vendaId) || (r.orcamentoId && v.orcamentoId === r.orcamentoId))) || null;
+  }
+  function vvNumeros(l) {
+    const n = { feitas: l.length, vendas: 0, orcs: 0, valor: 0, motivos: {}, pess: {}, meses: {} }, somadas = new Set();
+    l.forEach(o => {
+      const r = vvRes(o) || {}, v = vvVendaDe(o), id = vvVendedor(o) || '', mes = String(o.data || '').slice(0, 7);
+      const grupos = [n, n.pess[id] = n.pess[id] || { feitas: 0, vendas: 0, orcs: 0, valor: 0 }, n.meses[mes] = n.meses[mes] || { feitas: 0, vendas: 0, orcs: 0, valor: 0 }];
+      grupos.forEach((g, i) => { if (i) g.feitas++; if (v) g.vendas++; if (r.tipo === 'orcamento') g.orcs++; });
+      if (v && !somadas.has(v.id)) { somadas.add(v.id); grupos.forEach(g => { g.valor = r2(g.valor + (Number(v.valorTotal) || 0)); }); }
+      if (r.tipo === 'nao') { const k = vvMotivoTxt(r) || 'Sem motivo'; n.motivos[k] = (n.motivos[k] || 0) + 1; }
+    });
+    return n;
+  }
+  function vvPintarNumeros(box, l, porMes) {
+    const n = vvNumeros(l);
+    box.innerHTML = '';
+    const tit = t => { const d = document.createElement('div'); d.className = 'section-label'; d.textContent = t; box.appendChild(d); };
+    const linha = (a, b) => { const d = document.createElement('div'), x = document.createElement('span'), y = document.createElement('span'); d.className = 'vv-l'; x.textContent = a; y.textContent = b; d.append(x, y); box.appendChild(d); };
+    const txt = g => [plural(g.feitas, 'visita', 'visitas'), plural(g.vendas, 'venda', 'vendas'), plural(g.orcs, 'orçamento', 'orçamentos'), fmt(g.valor)].join(' · ');
+    const q = document.createElement('div');
+    q.className = 'vv-n';
+    [[String(n.feitas), n.feitas === 1 ? 'visita feita' : 'visitas feitas'], [String(n.vendas), n.vendas === 1 ? 'virou venda' : 'viraram venda'], [String(n.orcs), n.orcs === 1 ? 'virou orçamento' : 'viraram orçamento'], [fmt(n.valor), 'vendido a partir delas']].forEach(([v, t]) => { const d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = v; s.textContent = t; d.append(b, s); q.appendChild(d); });
+    box.appendChild(q);
+    const mot = Object.entries(n.motivos).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    if (mot.length) { tit('Por que não vendeu'); mot.forEach(([k, v]) => linha(k, String(v))); }
+    const pess = Object.entries(n.pess);
+    if (pess.length) { tit('Por vendedor'); pess.sort((a, b) => b[1].valor - a[1].valor || b[1].feitas - a[1].feitas).forEach(([id, g]) => linha(id ? nomeReal(id) || nomeVendedor(id) : 'Sem identificação', txt(g))); }
+    const meses = Object.keys(n.meses).sort().reverse();
+    if (porMes || meses.length > 1) { tit('Por mês'); meses.slice(0, 12).forEach(m => linha(fmtMesLongo(m), txt(n.meses[m]))); }
+  }
+  const vvFeitas = l => l.filter(osConcluida);
+  // aba Venda → Resumo: o mês e o vendedor dos filtros de lá
+  function vvPintarResumo() {
+    const mes = $('vendas-mes').value, vend = $('vendas-vendedor').value;
+    const l = vvFeitas(vvLer()).filter(o => daAtividade(o) && (!mes || String(o.data || '').startsWith(mes)) && (!vend || (vend === '__sem' ? !vvVendedor(o) : vvVendedor(o) === vend)));
+    $('vendas-vv').hidden = !l.length;
+    if (!l.length) return;
+    vvPintarNumeros($('vendas-vv'), l);
+    const t = document.createElement('div'); t.className = 'section-label'; t.textContent = 'Visitas de venda';
+    $('vendas-vv').prepend(t);
+  }
+  function vvPintarPainel() {
+    if (document.body.dataset.view !== 'painel') return;
+    const per = periodoPainel(), tec = $('pn-tec').value || '', at = $('pn-ativ').value || '', todas = ordensIndice.filter(o => ehVV(o) && !o.arquivado);
+    const l = vvFeitas(todas).filter(o => o.data >= per.ini && o.data <= per.fim && (!tec || vvVendedor(o) === tec) && (!at || atividadeDe(o) === at));
+    $('pn-vv-card').hidden = !todas.length;
+    vvPintarNumeros($('pn-vv'), l, true);
+  }
+
+  // ---------- Tela do setor (TV): separadas da manutenção, com o carrinho. Nenhum valor. ----------
+  function vvDaTv(hoje, amanha) {
+    const ids = new Set(produtores.map(p => p.id)), l = ordensIndice.filter(o => ehVV(o) && !o.arquivado && ids.has(o.produtorId) && tvTecOk(o.tecnicoId)), st = statusOS;
+    const ord = (a, b) => dataRefOS(a).localeCompare(dataRefOS(b)) || porTurno(a, b);
+    return {
+      vvHoje: l.filter(o => (osConcluida(o) && o.data === hoje) || st(o) === 'andamento' || (st(o) === 'agendada' && o.agendadaPara <= hoje)).sort(ord),
+      vvAmanha: l.filter(o => st(o) === 'agendada' && o.agendadaPara === amanha).sort(ord), vvAbertas: l.filter(o => st(o) === 'aberta')
+    };
+  }
+  function vvLinhaTv(o) {
+    const st = statusOS(o), atras = osAtrasada(o);
+    return tvLinha({ ic: 'shopping-cart', hora: st === 'aberta' ? null : turnoTxt(o), nome: o.produtorNome || nomeProdutorPid(o.produtorId) || 'Produtor', local: tvLocal(o.produtorId),
+      det: [(ATIV[atividadeDe(o)] || ATIV.leite).nome, o.tecnicoId ? nomeReal(o.tecnicoId) || 'Vendedor' : 'sem vendedor', tvTexto(o.motivo) || 'Visita de venda'].join(' · '),
+      tag: st === 'concluida' ? 'feita ✓' : st === 'andamento' ? 'em andamento' : atras ? 'era ' + ddmmISO(o.agendadaPara) : st === 'agendada' ? 'agendada' : '', tagCls: st === 'concluida' ? 'bom' : st === 'andamento' ? 'andamento' : 'neutro', cls: st === 'concluida' ? 'feita' : '' });
+  }
+
+  // =====================================================================
   // TELA DO SETOR (modo TV): ./?tv
   // Um notebook ligado num monitor o dia todo, mostrando o que está atrasado e pendente na
   // Manutenção, sem ninguém mexer. Reaproveita painelManut(), osAtrasada(), planoGeral(),
@@ -27326,7 +27897,7 @@
     const grade = { dias, tecs: tecs.map(t => ({ ...t, n: dias.map(iso => naGrade.filter(o => (o.tecnicoId || '') === t.id && diaVisita(o) === iso).length) })), total: naGrade.length };
     const revVenc = revisoes.filter(r => r.dias < 0).length, trocVenc = trocas.filter(x => x.it.dias < 0).length;
     return { hoje, atrasadas, feitasHoje, hojeTodas, chamados, encs, anot, revisoes, trocas, amanha, osAmanha, grade, revVenc, trocVenc,
-      breve: revisoes.length - revVenc + trocas.length - trocVenc };
+      breve: revisoes.length - revVenc + trocas.length - trocVenc, ...vvDaTv(hoje, amanha) };
   }
   // "Bip quando chegar chamado novo" (Mais → Tela do setor; começa desligado)
   var tvChamadosVistos = null, tvSom = null;
@@ -27390,6 +27961,7 @@
     const l = itEl('div', 'tv-linha' + (o.cls ? ' ' + o.cls : ''));
     if (o.hora != null) l.appendChild(itEl('span', 'tv-l-hora', o.hora || '—'));
     const txt = itEl('span', 'tv-l-txt'), nome = itEl('span', 'tv-l-nome');
+    if (o.ic) nome.insertAdjacentHTML('afterbegin', iconeHtml(o.ic, 'tv-l-ic'));
     nome.appendChild(document.createTextNode(o.nome || ''));
     txt.appendChild(nome);
     // espaço que não quebra antes do ponto: a segunda linha nunca começa com "·"
@@ -27433,6 +28005,7 @@
           tag: st === 'concluida' ? 'concluída ✓' : st === 'andamento' ? 'em andamento' : 'agendada', tagCls: st === 'concluida' ? 'bom' : tvPrazoCls(o) && tvPrazoCls(o) !== 'neutro' ? tvPrazoCls(o) : st === 'andamento' ? 'andamento' : 'neutro', cls: st === 'concluida' ? 'feita' : '' });
       }, g => g.lista.filter(osConcluida).length + ' de ' + g.lista.length + ' feitas');
     }
+    tvSecaoLista(b, 'Visitas de venda', d.vvHoje, vvLinhaTv, 'venda');
     return b;
   }
   function tvBlocosPendencias(d) {
@@ -27453,6 +28026,7 @@
       return tvLinha({ nome: resumoCurto(tvTexto(a.texto), 120), det: [p ? p.nome + (p.linha ? ' · ' + p.linha : '') : '', 'anotada por ' + tvTec(a.criadoPor)].filter(Boolean).join(' · '),
         tag: n == null ? '' : n <= 0 ? 'hoje' : n === 1 ? 'ontem' : 'há ' + n + ' dias', tagCls: 'neutro' });
     });
+    tvSecaoLista(b, 'Visitas de venda para agendar', d.vvAbertas, vvLinhaTv, 'venda');
     return b;
   }
   function tvBlocosRevisoes(d) {
@@ -27503,6 +28077,7 @@
       if (grupos.length) tvGrupos(b, tvSecao('Separar para ' + (quando === 'Amanhã' ? 'amanhã' : longo.toLowerCase()), null, 'atencao'), grupos,
         it => tvLinha({ hora: it.temQtd ? qtdTxt(it.qtd) : '—', nome: it.desc, det: it.prods.join(', '), cls: 'separar' }));
     }
+    tvSecaoLista(b, 'Visitas de venda · ' + ddmmISO(d.amanha), d.vvAmanha, vvLinhaTv, 'venda');
     // grade da semana: técnicos × dias, com o número de visitas (para ver quem tem espaço para encaixar chamado)
     if (d.grade.tecs.length && d.grade.total) {
       const n = d.grade.dias.length;
@@ -27523,7 +28098,7 @@
   }
   // telas da vez: as que estão ligadas e têm alguma coisa; sem nada atrasado nem pendente, "Tudo em dia" abre a roda
   function tvTelasDoMomento(d) {
-    const tem = { atrasadas: d.atrasadas.length + d.hojeTodas.length, pendencias: d.chamados.length + d.encs.length + d.anot.length, revisoes: d.revisoes.length + d.trocas.length, semana: d.osAmanha.length + d.grade.total };
+    const tem = { atrasadas: d.atrasadas.length + d.hojeTodas.length + d.vvHoje.length, pendencias: d.chamados.length + d.encs.length + d.anot.length + d.vvAbertas.length, revisoes: d.revisoes.length + d.trocas.length, semana: d.osAmanha.length + d.grade.total + d.vvAmanha.length };
     const fazer = { atrasadas: tvBlocosAtrasadas, pendencias: tvBlocosPendencias, revisoes: tvBlocosRevisoes, semana: tvBlocosSemana };
     const telas = TV_TELAS.filter(([id]) => tvCfg.telas[id] && tem[id]).map(([id, nome]) => ({ id, nome, blocos: () => fazer[id](d) }));
     const nadaPendente = !d.atrasadas.length && !d.chamados.length && !d.encs.length && !d.anot.length && !d.revVenc && !d.trocVenc;
