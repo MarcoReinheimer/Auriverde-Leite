@@ -138,3 +138,64 @@ test('peças da Aurora: o Administrador escolhe, muda uma por vez e o técnico r
   expect(nuvem.docs.get('config/o360Pecas').pecas.teteira).toBe(null);
   expect(nuvem.recusas).toEqual([]);
 });
+
+// ---------- cadastrar produtor: "+ Novo" da barra e "+ Novo produtor" da lista ----------
+async function cadastrar(p, nome, whats) {
+  await expect(p.locator('#modal-cadastro-rapido')).toBeVisible();
+  await p.locator('#cr-nome').fill(nome);
+  await p.locator('#cr-whats').fill(whats);
+  await p.locator('#cr-cidade').selectOption('Seara');
+  await p.locator('#cr-linha').selectOption('Linha Um');
+  await p.locator('#cr-salvar').click();
+  await expect(p.locator('#modal-cadastro-rapido')).toBeHidden();
+}
+const pelaBarra = async p => { await p.locator('#tab-novo').click(); await expect(p.locator('#modal-novo')).toBeVisible(); };
+// com o banco vazio (primeiro cadastro) e com a lista já cheia
+test('novo produtor: o técnico com permissão cadastra pela barra e pela lista', async ({ nuvem, aparelho }) => {
+  tecnicoAtivo(nuvem);
+  nuvem.por('config/regioes', { cidades: [{ nome: 'Seara', linhas: [{ nome: 'Linha Um', tecnicoId: '' }] }] });
+  const t = await aparelho('tec'), cabe = () => t.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  await t.evaluate(() => showView('produtores'));
+  await expect(t.locator('#produtor-novo')).toBeVisible();
+  await expect(t.locator('#produtor-busca')).toBeHidden();
+  await t.locator('#produtor-novo').click();
+  await cadastrar(t, 'Da Lista', '49999990001');
+  await expect(t.locator('#produtor-list')).toContainText('Da Lista');
+  await pelaBarra(t);
+  expect((await t.locator('#modal-novo .novo-op:visible .novo-nome').allTextContents()).map(x => x.trim())).toEqual(['Manutenção', 'Venda', 'Novo produtor']);
+  await expect(t.locator('#novo-produtor .novo-sub')).toHaveText('Cadastro rápido: nome, WhatsApp, cidade e linha');
+  await t.locator('#novo-produtor').click();
+  await cadastrar(t, 'Da Barra', '49999990002');
+  await expect(t.locator('#produtor-list')).toContainText('Da Barra');
+  // ao lado da busca, na mesma linha, sem passar da largura
+  const [b, n] = [await t.locator('#produtor-busca').boundingBox(), await t.locator('#produtor-novo').boundingBox()];
+  expect(Math.abs(b.y + b.height / 2 - n.y - n.height / 2)).toBeLessThan(6);
+  expect(b.width).toBeGreaterThan(120);
+  expect(await cabe()).toBe(true);
+  await expect(t.locator('#fab-add-produtor')).toBeHidden();
+  await filaVazia(t);
+  const salvos = [...nuvem.docs].filter(([k]) => /^produtores\/[^/]+$/.test(k)).map(([, d]) => [d.nome, d.cidade, d.linha].join('|')).sort();
+  expect(salvos).toEqual(['Da Barra|Seara|Linha Um', 'Da Lista|Seara|Linha Um']);
+  expect(nuvem.recusas).toEqual([]);
+});
+
+test('novo produtor: quem não tem permissão não vê nenhum dos dois', async ({ nuvem, aparelho }) => {
+  tecnicoAtivo(nuvem);
+  const u = nuvem.docs.get('usuarios/' + PESSOAS.tec.id);
+  nuvem.por('usuarios/' + PESSOAS.tec.id, { ...u, permissoes: { ...u.permissoes, produtores: 1 } });
+  const t = await aparelho('tec');
+  const confere = async () => {
+    await t.evaluate(() => showView('produtores'));
+    await expect(t.locator('#produtor-novo')).toBeHidden();
+    await expect(t.locator('#view-produtores').getByText('Novo produtor').filter({ visible: true })).toHaveCount(0);
+    await pelaBarra(t);
+    await expect(t.locator('#novo-vr')).toBeVisible();
+    await expect(t.locator('#novo-produtor')).toBeHidden();
+    await t.locator('#novo-cancelar').click();
+  };
+  await confere();
+  nuvem.por('produtores/p1', { nome: 'Um', atividades: ['leite'], criadoEm: 1 });
+  await t.waitForFunction(() => produtores.length === 1);
+  await confere();
+  await expect(t.locator('#produtor-busca')).toBeVisible();
+});

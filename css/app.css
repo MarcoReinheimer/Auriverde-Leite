@@ -2490,7 +2490,7 @@
     border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 4px var(--tab-bg, var(--surface)); }
   .tab-novo-circ .ic { width: 24px; height: 24px; }
   .tab-novo:active .tab-novo-circ { transform: scale(0.94); }
-  /* Novo produtor: o "+ Novo" da barra substitui o botão redondo da lista */
+  /* Novo produtor: o "+ Novo" da barra e o botão do topo da lista substituem o botão redondo */
   #fab-add-produtor { display: none !important; }
   .novo-sheet h2 { margin-bottom: 8px; }
   .novo-op { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 4px; border: none; border-bottom: 1px solid var(--line);
@@ -2536,6 +2536,19 @@
   }
   .filtros-btn.ativo { border-color: var(--accent); color: var(--accent-txt); background: var(--accent-suave); }
   .filtros-escondidos { display: none !important; }
+  .novo-prod-btn { flex: 0 0 auto; width: auto; margin: 0; padding: 0 16px; min-height: 50px; white-space: nowrap; }
+  .sem-lista .busca-linha input, .sem-lista .filtros-btn { display: none; }
+  .sem-lista .novo-prod-btn { flex: 1; }
+  /* lugar estreito (celular e coluna da lista no notebook): Filtros só com o ícone; não coube, o botão desce */
+  #produtor-busca-wrap { container-type: inline-size; }
+  @container (max-width: 479px) {
+    body:not(.sem-produtores-2) .busca-linha { flex-wrap: wrap; gap: 6px; }
+    body:not(.sem-produtores-2) #produtor-busca { flex: 999 1 154px; padding-right: 6px; }
+    #produtor-busca::placeholder { font-size: 13px; letter-spacing: -.1px; }
+    body:not(.sem-produtores-2) .filtros-btn { padding: 0 12px; }
+    body:not(.sem-produtores-2) .filtros-btn:not(.ativo) #filtros-btn-txt { display: none; }
+    .novo-prod-btn { flex: 1 0 auto; padding: 0 12px; font-size: 15px; }
+  }
   .flt-grupo { margin-bottom: 18px; }
   .flt-grupo-tit { font-size: var(--fs-legenda); font-weight: 600; color: var(--ink-soft); margin-bottom: 8px; }
   .flt-chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -3859,7 +3872,7 @@
   .ag-quando button.on small { color: var(--accent-ink); opacity: .85; }
   .vr-equip { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; color: var(--ink-soft); cursor: pointer; }
   .vr-equip input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
-  /* + Novo: só Manutenção e Venda (Nova OS e Abrir chamado viraram o "Quando?" da Manutenção; Novo produtor fica na busca) */
+  /* + Novo: Manutenção, Venda e Novo produtor (Nova OS e Abrir chamado viraram o "Quando?" da Manutenção) */
   .novo-op.novo-fora { display: none !important; }
   /* Aves e Suínos: some o que é só da ordenha (plano preventivo, calculadoras da bomba, médias de leite) */
   body:is(.ativ-aves, .ativ-suinos) .so-leite { display: none !important; }

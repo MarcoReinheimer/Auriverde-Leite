@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.29.8';
+  const APP_VERSAO = '2026.11.30';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -1679,12 +1679,12 @@
       : lista.length + ' de ' + produtores.length + ' produtores';
 
     const soArquivados = produtores.length === 0 && nivel('produtores') >= 3 && produtoresTodos.some(p => p.arquivado);
-    $('produtor-busca-wrap').hidden = produtores.length === 0 && !soArquivados;
+    $('produtor-busca-wrap').classList.toggle('sem-lista', produtores.length === 0 && !soArquivados);   // banco vazio: fica só o + Novo produtor
     $('produtor-empty').hidden = lista.length > 0;
     $('produtor-empty').textContent = soArquivados
       ? 'Nenhum produtor ativo na lista. Os arquivados aparecem em Situação → Arquivados.'
       : produtores.length === 0
-      ? 'Nenhum produtor cadastrado ainda. Toque no + para adicionar o primeiro' + (ehAdmin() ? ' ou importe uma planilha.' : '.')
+      ? 'Nenhum produtor cadastrado ainda.' + (podeLancar('produtores') ? ' Toque em "+ Novo produtor" para cadastrar o primeiro' + (ehAdmin() ? ' ou importe uma planilha.' : '.') : '')
       : 'Nenhum produtor encontrado com essa busca.';
 
     lista.forEach(p => {
@@ -2227,6 +2227,7 @@
     if (secao && $(secao)) setTimeout(() => { folha.scrollTop = Math.max(0, $(secao).offsetTop - 12); }, 30);
   }
   $('fab-add-produtor').addEventListener('click', () => abrirCadastroRapido());
+  $('produtor-novo').addEventListener('click', () => abrirCadastroRapido());
   $('produtor-cancel').addEventListener('click', () => { aoCriarProdutor = null; editandoProdutorId = null; $('modal-produtor').hidden = true; fotoCtx = FOTO_CTX_VISITA; });
   $('produtor-save').addEventListener('click', async () => {
     const dados = lerFormProdutor();
@@ -13893,7 +13894,7 @@
   $('produtor-repetir').addEventListener('click', () => { if (currentProdutorId) repetirUltimaOS(currentProdutorId, fichaVoltarPara); });
   $('os-repetir').addEventListener('click', () => escolherProdutor('Repetir a última OS de qual produtor?', pid => repetirUltimaOS(pid, 'ordens')));
 
-  // ---------- "+ Novo" da barra: Nova OS, Chamado ou Produtor ----------
+  // ---------- "+ Novo" da barra: Manutenção, Venda ou Produtor ----------
   // Na ficha de um produtor, a OS e o chamado já saem para ele (sem escolher de novo).
   function produtorDaFicha() {
     return document.body.dataset.view === 'produtor' && currentProdutorId ? produtores.find(p => p.id === currentProdutorId) : null;
