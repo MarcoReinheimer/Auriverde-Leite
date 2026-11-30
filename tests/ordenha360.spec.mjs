@@ -18,6 +18,9 @@ async function previa(app, d) {
   await app.evaluate(() => { abrirAdmin(); $('adm-sec-o360').open = true; });
   await app.locator('#o3-arq').setInputFiles(arquivo(d));
 }
+const texto = JSON.stringify(EXEMPLO, null, 2), cerca = '```';
+const colar = async (app, t) => { await app.locator('#o3c-texto').fill(t); await app.locator('#o3c-conferir').click(); };
+const aviso = async (app, t) => { await expect(app.locator('#dialogo-msg')).toContainText(t); await app.locator('#dialogo-ok').click(); await expect(app.locator('#dialogo')).toBeHidden(); };
 async function importar(app) { await previa(app); await app.locator('#o3i-importar').click(); await app.locator('#dialogo-ok').click(); await app.waitForFunction(() => ordensIndice.filter(o => o.ordenha360).length === 2); }
 
 test('importa o exemplo: 2 relatórios viram OS, e de novo não duplica', async ({ app }) => {
@@ -196,4 +199,104 @@ test('painel Ordenha360 e lançar na mão', async ({ app }) => {
   await app.locator('#o3f-rapidos').getByText('Medir a bomba').click();
   await app.locator('#o3f-salvar').click();
   await expect(app.locator('#dialogo-msg')).toContainText('já foi importado');
+});
+
+test('iPhone: o campo aceita qualquer arquivo e o app confere o conteúdo (.json e .txt)', async ({ app }) => {
+  await entrarDemo(app);
+  await semear(app);
+  for (const id of ['o3-arq', 'o3c-arq']) expect(await app.locator('#' + id).getAttribute('accept')).toBeNull();
+  await app.evaluate(() => { abrirAdmin(); $('adm-sec-o360').open = true; });
+  const por = (name, mimeType, t) => app.locator('#o3-arq').setInputFiles({ name, mimeType, buffer: Buffer.from(t) });
+  await por('vazio.json', 'application/json', '  ');
+  await aviso(app, 'O arquivo está vazio.');
+  await por('foto.jpg', 'image/jpeg', '\u00ff\u00d8 foto');
+  await aviso(app, 'Este arquivo não é do Ordenha360 da Aurora.');
+  await por('cortado.json', '', texto.slice(0, 700));
+  await aviso(app, 'O arquivo está cortado: falta o final.');
+  for (const [n, m] of [['aurora.json', ''], ['aurora.json', 'application/octet-stream'], ['aurora.txt', 'text/plain']]) {
+    await por(n, m, '\uFEFF' + texto);
+    await expect(app.locator('#o3i-lista .o3i-card')).toHaveCount(2);
+    await app.locator('#o3i-cancelar').click();
+    await expect(app.locator('#modal-o360')).toBeHidden();
+  }
+});
+
+test('colar o texto: com e sem as marcas, cortado, vazio, de outra coisa e de outra versão', async ({ app }) => {
+  await entrarDemo(app);
+  await semear(app);
+  await app.evaluate(() => { abrirAdmin(); $('adm-sec-o360').open = true; });
+  await app.locator('#o3-colar').click();
+  await expect(app.locator('#modal-o360-ler')).toBeVisible();
+  await expect(app.locator('#o3c-arq-box')).toBeHidden();
+  expect((await app.locator('#o3c-texto').boundingBox()).height).toBeGreaterThan(200);
+  expect(await app.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  for (const [t, msg] of [['', 'Cole o texto antes de continuar.'], ['oi, tudo bem?', 'Este texto não é do Ordenha360 da Aurora.'], ['{"a":1}', 'Este texto não é do Ordenha360 da Aurora.'],
+    [JSON.stringify({ ...EXEMPLO, versao: 2 }), 'Este texto é da versão 2. O app lê a versão 1.'], [JSON.stringify({ ...EXEMPLO, versao: undefined }), 'Este texto não diz a versão.'],
+    [JSON.stringify({ ...EXEMPLO, relatorios: [] }), 'não tem nenhum relatório'], [texto.slice(40), 'falta o começo'], [texto.replace('"municipio":', '"municipio"'), 'tem uma parte errada'],
+    [cerca + 'json\n' + texto.slice(0, 500), 'falta o final'], [texto.slice(0, 12), 'falta o final']]) {
+    await colar(app, t);
+    await aviso(app, msg);
+    await expect(app.locator('#o3c-texto')).toHaveValue(t);   // o que foi colado continua na caixa
+  }
+  // cortado em qualquer lugar nunca passa
+  expect(await app.evaluate(t => { let passou = 0, semAviso = 0; for (let i = 1; i < t.length; i += 37) { const r = o3LerTexto(t.slice(0, i)); if (r.d) passou++; else if (!/falta o final/.test(r.erro)) semAviso++; } return [passou, semAviso]; }, texto)).toEqual([0, 0]);
+  for (const t of [texto, JSON.stringify(EXEMPLO), cerca + 'json\n' + texto + '\n' + cerca, cerca + '\n' + texto + '\n' + cerca, 'Aqui está o arquivo:\n' + cerca + 'json\n' + texto + '\n' + cerca + '\nBom trabalho!',
+    cerca + 'json ' + JSON.stringify(EXEMPLO) + cerca, 'json\n' + texto, texto + '\n' + cerca, texto.replace(/"/g, '\u201D')]) {
+    if (await app.locator('#modal-o360-ler').isHidden()) await app.locator('#o3-colar').click();
+    await colar(app, t);
+    await expect(app.locator('#o3i-lista .o3i-card')).toHaveCount(2);
+    await expect(app.locator('#modal-o360-ler')).toBeHidden();
+    await app.locator('#o3i-cancelar').click();
+  }
+  // importa colado e não duplica com o arquivo
+  await app.locator('#o3-colar').click();
+  await colar(app, cerca + 'json\n' + texto + '\n' + cerca);
+  await app.locator('#o3i-importar').click();
+  await aviso(app, '2 OS criadas');
+  await previa(app);
+  await expect(app.locator('#o3i-lista')).toContainText('Já importado');
+  await expect(app.locator('#o3i-importar')).toBeDisabled();
+});
+
+test('Manutenção → Relatório da Aurora: importar sem entrar na Administração', async ({ app }) => {
+  await entrarDemo(app);
+  await semear(app);
+  await app.evaluate(() => abrirOrdens());
+  await app.locator('#os-o360').click();
+  await app.locator('#o3f-rapidos').getByText('Trocar teteiras').click();
+  await app.locator('#o3f-importar').click();
+  await expect(app.locator('#o3c-arq-box')).toBeVisible();
+  await expect(app.locator('#modal-o360-form')).toBeHidden();
+  // desistir volta para o que estava sendo preenchido
+  await app.locator('#o3c-cancelar').click();
+  await expect(app.locator('#o3f-itens input')).toHaveValue('Trocar teteiras');
+  await app.locator('#o3f-importar').click();
+  await app.locator('#o3c-arq').setInputFiles({ name: 'x.txt', mimeType: 'text/plain', buffer: Buffer.from(texto) });
+  await expect(app.locator('#o3i-lista .o3i-card')).toHaveCount(2);
+  await app.locator('#o3i-cancelar').click();
+  await expect(app.locator('#o3f-itens input')).toHaveValue('Trocar teteiras');
+  await app.locator('#o3f-cancelar').click();
+  // sem nada preenchido, terminou de importar: fecha tudo
+  await app.locator('#os-o360').click();
+  await app.locator('#o3f-importar').click();
+  await colar(app, texto);
+  await app.locator('#o3i-importar').click();
+  await aviso(app, '2 OS criadas');
+  await expect(app.locator('.modal-backdrop:visible')).toHaveCount(0);
+  expect(await app.evaluate(() => ordensIndice.filter(o => o.ordenha360).length)).toBe(2);
+});
+
+test('quem não é administrador não importa', async ({ app }) => {
+  await entrarDemo(app, { como: 'manutencao' });
+  await app.evaluate(() => abrirOrdens());
+  await app.locator('#os-o360').click();
+  await app.locator('#o3f-importar').click();
+  await aviso(app, 'Só o administrador pode importar');
+  await expect(app.locator('#modal-o360-ler')).toBeHidden();
+  await expect(app.locator('#modal-o360-form')).toBeVisible();   // lançar na mão continua
+  // nem chamando direto
+  expect(await app.evaluate(d => o3Previa(d), EXEMPLO)).toBe(false);
+  await aviso(app, 'Só o administrador pode importar');
+  await expect(app.locator('#modal-o360')).toBeHidden();
+  expect(await app.evaluate(() => ordensIndice.some(o => o.ordenha360))).toBe(false);
 });

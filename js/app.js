@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.29.6';
+  const APP_VERSAO = '2026.11.29.7';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -25922,18 +25922,95 @@
     const r = await gravar('set', 'config/aurora', { ...c, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
     if (!r || !r.recusado) avisoRapido('Contato salvo.');
   });
-  $('o3-arq').addEventListener('change', async e => {
+  // ---------- escolher o arquivo ou colar o texto ----------
+  // No iPhone o arquivo ficava apagado por causa do "accept": o campo aceita qualquer um e quem decide é o conteúdo.
+  var o3DoForm = false;   // veio de Manutenção → Relatório da Aurora
+  function o3SoAdmin() { if (ehAdmin()) return true; avisar('Só o administrador pode importar.'); return false; }
+  // tira as marcas ```json e ``` (e o que vier antes e depois delas)
+  function o3Limpar(t) {
+    t = String(t || '').replace(/[\uFEFF\u200B-\u200D\u2060]/g, '').replace(/\u00A0/g, ' ').trim();
+    const ini = /```[a-z0-9]*[ \t]*\r?\n?/i.exec(t);
+    if (ini && (ini.index === 0 || !/^[{[]/.test(t))) {
+      t = t.slice(ini.index + ini[0].length);
+      const fim = t.lastIndexOf('```');
+      if (fim >= 0) t = t.slice(0, fim);
+    } else t = t.replace(/\s*```\s*$/, '');
+    t = t.trim();
+    return /^json\s*\{/i.test(t) ? t.slice(4).trim() : t;   // sobrou só o "json" da marca
+  }
+  // abriu chave, colchete ou aspas e não fechou
+  function o3Incompleto(t) {
+    let n = 0, aspas = false;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (aspas) { if (c === '\\') i++; else if (c === '"') aspas = false; continue; }
+      if (c === '"') aspas = true; else if (c === '{' || c === '[') n++; else if (c === '}' || c === ']') n--;
+    }
+    return aspas || n > 0;
+  }
+  // { d } ou { erro } com o motivo
+  function o3LerTexto(bruto, arq) {
+    const este = arq ? 'Este arquivo' : 'Este texto', t = o3Limpar(bruto);
+    if (!t) return { erro: arq ? 'O arquivo está vazio.' : 'Cole o texto antes de continuar.' };
+    let d = null, ok = false;
+    // a segunda tentativa troca as aspas curvas que alguns teclados e conversas põem no lugar das retas
+    for (const x of [t, t.replace(/[\u201C\u201D\u201E]/g, '"')]) { try { d = JSON.parse(x); ok = true; break; } catch (e) {} }
+    if (!ok) {
+      const nosso = /ordenha360-aurora|"relatorios"|"dataAvaliacao"|"municipio"/.test(t);
+      const semFim = /^\{\s*($|["\u201C])/.test(t) && o3Incompleto(t.replace(/[\u201C\u201D]/g, '"'));
+      const semComeco = nosso && !/^\{/.test(t);
+      if (semFim || semComeco) return { erro: (arq ? 'O arquivo está cortado' : 'O texto veio cortado') + ': falta ' + (semFim ? 'o final' : 'o começo') + '. ' + (arq ? 'Peça o arquivo de novo.' : 'Copie de novo, do começo ao fim, e cole outra vez.') };
+      if (nosso) return { erro: este + ' tem uma parte errada e não deu para ler. ' + (arq ? 'Peça o arquivo de novo.' : 'Copie de novo, do começo ao fim, e cole outra vez.') };
+      return { erro: este + ' não é do Ordenha360 da Aurora.' };
+    }
+    if (!d || d.tipo !== O360_TIPO || !Array.isArray(d.relatorios)) return { erro: este + ' não é do Ordenha360 da Aurora.' };
+    if (Number(d.versao) !== O360_VERSAO) return { erro: (d.versao == null || d.versao === '' ? este + ' não diz a versão.' : este + ' é da versão ' + o3Txt(d.versao, 10) + '.') + ' O app lê a versão ' + O360_VERSAO + '.' };
+    if (!d.relatorios.length) return { erro: este + ' não tem nenhum relatório.' };
+    return { d };
+  }
+  function o3Receber(texto, arq) {
+    const r = o3LerTexto(texto, arq);
+    if (r.erro) { avisar(r.erro); return false; }
+    if (!o3Previa(r.d)) return false;
+    $('modal-o360-ler').hidden = true;
+    $('o3c-texto').value = '';
+    return true;
+  }
+  ['o3-arq', 'o3c-arq'].forEach(id => $(id).addEventListener('change', async e => {
     const f = e.target.files[0];
+    if (!f || !o3SoAdmin()) { e.target.value = ''; return; }
+    if (id === 'o3-arq') o3DoForm = false;
+    let t = null;
+    // lê antes de limpar o campo: em alguns celulares o arquivo deixa de existir depois
+    try { t = f.size > 20 * 1024 * 1024 ? '?' : await f.text(); } catch (x) {}
     e.target.value = '';
-    if (!f || !ehAdmin()) return;
-    let d = null;
-    try { d = JSON.parse(await f.text()); } catch (x) {}
-    o3Previa(d);
-  });
+    if (t === null) { avisar('Não deu para ler o arquivo. Se ele está na nuvem (iCloud), baixe no celular e tente de novo.'); return; }
+    o3Receber(t, true);
+  }));
+  function o3AbrirLer(doForm) {
+    if (!o3SoAdmin()) return;
+    o3DoForm = doForm;
+    $('modal-o360-form').hidden = true;   // o que já foi preenchido fica guardado até voltar
+    $('o3c-arq-box').hidden = !doForm;    // na Administração esse botão já está do lado
+    $('o3c-texto').value = '';
+    $('modal-o360-ler').hidden = false;
+    $('modal-o360-ler').querySelector('.modal-sheet').scrollTop = 0;
+    if (!doForm) $('o3c-texto').focus();
+  }
+  // desistiu (ou terminou) de importar: volta para o relatório que estava sendo preenchido
+  function o3VoltarForm(terminou) {
+    if (!o3DoForm) return;
+    o3DoForm = false;
+    if (!o3f) return;
+    if (terminou && !o3f.pid && !o3f.itens.length) { o3f = null; fotoCtx = FOTO_CTX_VISITA; return; }
+    $('modal-o360-form').hidden = false;
+  }
+  $('o3-colar').addEventListener('click', () => o3AbrirLer(false));
+  $('o3c-conferir').addEventListener('click', () => { if (o3SoAdmin()) o3Receber($('o3c-texto').value, false); });
+  $('o3c-cancelar').addEventListener('click', () => { $('modal-o360-ler').hidden = true; $('o3c-texto').value = ''; o3VoltarForm(false); });
   function o3Previa(d) {
-    if (!d || d.tipo !== O360_TIPO || !Array.isArray(d.relatorios)) { avisar('Este arquivo não é do Ordenha360 da Aurora.'); return; }
-    if (Number(d.versao) !== O360_VERSAO) { avisar('Este arquivo é da versão ' + o3Txt(d.versao, 10) + '. O app lê a versão ' + O360_VERSAO + '.'); return; }
-    if (!ordensConfiavel) { avisar('A lista de OS ainda está chegando da internet. Espere um pouco e tente de novo (é para não importar repetido).'); return; }
+    if (!o3SoAdmin()) return false;
+    if (!ordensConfiavel) { avisar('A lista de OS ainda está chegando da internet. Espere um pouco e tente de novo (é para não importar repetido).'); return false; }
     const vistos = new Set();
     o3Imp = d.relatorios.slice(0, 300).map(r => {
       const x = o3Ler(r), id = o3Id(x), rep = vistos.has(id);
@@ -25947,6 +26024,7 @@
     o3PintarPrevia();
     $('modal-o360').hidden = false;
     $('modal-o360').querySelector('.modal-sheet').scrollTop = 0;
+    return true;
   }
   function o3Ul(box, tit, l) {
     if (!l.length) return;
@@ -25984,11 +26062,11 @@
       box.appendChild(d);
     });
     const ja = o3Imp.filter(c => c.ja).length, sem = o3Imp.filter(c => !c.ja && !c.erro && !c.pid).length;
-    $('o3i-sub').textContent = plural(o3Imp.length, 'relatório no arquivo', 'relatórios no arquivo') + (ja ? ' · ' + plural(ja, 'já importado', 'já importados') : '') + (sem ? ' · ' + sem + ' sem produtor' : '') + '.';
+    $('o3i-sub').textContent = plural(o3Imp.length, 'relatório', 'relatórios') + (ja ? ' · ' + plural(ja, 'já importado', 'já importados') : '') + (sem ? ' · ' + sem + ' sem produtor' : '') + '.';
     o3BotaoPrevia();
   }
   function o3BotaoPrevia() { const n = o3Imp.filter(c => c.sel && c.pid && !c.ja).length; $('o3i-importar').disabled = !n; $('o3i-importar').textContent = n ? 'Importar ' + n : 'Importar'; }
-  $('o3i-cancelar').addEventListener('click', () => { o3Imp = null; $('modal-o360').hidden = true; });
+  $('o3i-cancelar').addEventListener('click', () => { o3Imp = null; $('modal-o360').hidden = true; o3VoltarForm(false); });
   $('o3i-importar').addEventListener('click', async () => {
     const l = o3Imp.filter(c => c.sel && c.pid && !c.ja), b = $('o3i-importar');
     b.disabled = true; b.textContent = 'Importando…';
@@ -25996,6 +26074,7 @@
     for (const c of l) { if (await o3Criar(c.x, c.pid)) n++; else ja++; }
     o3Imp = null;
     $('modal-o360').hidden = true;
+    o3VoltarForm(true);
     avisar(plural(n, 'OS criada', 'OS criadas') + ' em "Para agendar".' + (ja ? ' ' + plural(ja, 'já importado foi pulado', 'já importados foram pulados') + '.' : '') + ' Confira as peças sem preço antes de concluir.');
   });
 
@@ -26303,6 +26382,7 @@
     $('o3f-rapidos').querySelectorAll('button').forEach(b => b.classList.toggle('on', o3f.itens.some(x => x.texto === b.textContent)));
   }
   $('os-o360').addEventListener('click', abrirO360Form);
+  $('o3f-importar').addEventListener('click', () => o3AbrirLer(true));
   $('o3f-add-puls').addEventListener('click', () => { o3f.puls.push({ n: Math.max(0, ...o3f.puls.map(p => p.n)) + 1 }); o3fPuls(); });
   $('o3f-add-item').addEventListener('click', () => { o3f.itens.push({ texto: '', quem: 'tecnico', pecas: [] }); o3fItens(); const l = $('o3f-itens').querySelectorAll('input'); l[l.length - 1].focus(); });
   $('o3f-cancelar').addEventListener('click', () => { o3f = null; fotoCtx = FOTO_CTX_VISITA; $('modal-o360-form').hidden = true; });

@@ -4070,6 +4070,10 @@
   /* Ordenha360 (Aurora) */
   .o3-arq { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
   .o3-arq input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .o3-bts2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+  .o3-bts2 .add-record-btn { margin: 0; text-align: center; }
+  .o3-arq[hidden] { display: none; }
+  .o3c-texto { min-height: 34vh; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
   .o3-tag { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--accent-suave); color: var(--accent-txt); font-weight: 600; font-size: var(--fs-legenda); }
   .o3-prazo { font-weight: 600; font-size: var(--fs-legenda); }
   .o3-breve { color: var(--soon); } .o3-venc, .o3-fora { color: var(--tax); }
