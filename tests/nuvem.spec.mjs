@@ -120,3 +120,21 @@ test('banco zerado: o aparelho que tinha dados antigos abre vazio, sem mandar na
   await entrar(n);
   expect(await n.evaluate(() => [produtores.length, ordensIndice.length])).toEqual([0, 0]);
 });
+
+test('peças da Aurora: o Administrador escolhe, muda uma por vez e o técnico recebe; o técnico não grava', async ({ nuvem, aparelho }) => {
+  tecnicoAtivo(nuvem);
+  const a = await aparelho('dono'), t = await aparelho('tec');
+  await a.evaluate(() => { o3Lembrar('Teteiras', { id: 'p1', pecaId: 'p1', descricao: 'Teteira A', codigo: 'A' }); });
+  await filaVazia(a);
+  await a.evaluate(() => { o3Lembrar('Copo coletor', { id: 'p2', pecaId: 'p2', descricao: 'Copo B', codigo: 'B' }); });
+  await filaVazia(a);
+  await t.waitForFunction(() => Object.keys(o3PecasCfg).length === 2);
+  expect(Object.keys(nuvem.docs.get('config/o360Pecas').pecas).sort()).toEqual(['copo coletor', 'teteira']);
+  await a.evaluate(() => o3Lembrar('Teteiras', null));
+  await filaVazia(a);
+  await t.waitForFunction(() => Object.keys(o3PecasCfg).join() === 'copo coletor');
+  await t.evaluate(() => o3Lembrar('Teteiras', { id: 'p9', pecaId: 'p9', descricao: 'X', codigo: '' }));
+  await filaVazia(t);
+  expect(nuvem.docs.get('config/o360Pecas').pecas.teteira).toBe(null);
+  expect(nuvem.recusas).toEqual([]);
+});

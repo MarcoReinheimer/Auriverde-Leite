@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.29.7';
+  const APP_VERSAO = '2026.11.29.8';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -944,6 +944,7 @@
     try { aplicarEquipVenda(docs.find(d => d.id === 'equipVenda')); } catch (e) {}
     try { aplicarKits(docs.find(d => d.id === 'kitsPecas')); } catch (e) {}
     try { aplicarAurora(docs.find(d => d.id === 'aurora')); } catch (e) {}
+    try { aplicarO3Pecas(docs.find(d => d.id === 'o360Pecas')); } catch (e) {}
     try { aplicarRegioes(docs.find(d => d.id === 'regioes')); } catch (e) {}
     try { aplicarEtqCfg(docs.find(d => d.id === 'etiquetas')); } catch (e) {}
     try { const ea = docs.find(d => d.id === 'equipAntigos'); equipAntigosFeitos = (ea && ea.feitos) || {}; } catch (e) {}
@@ -2395,6 +2396,10 @@
     if (!nome) { avisar('Digite o nome do produtor.').then(() => $('cr-nome').focus()); return; }
     const telefone = mascaraTelefone($('cr-whats').value, true);
     if (telefone && !chaveTelefone(telefone)) { avisar('Confira o WhatsApp: faltam números (DDD e número).').then(() => $('cr-whats').focus()); return; }
+    if (crExtra && crExtra.pedirLinha && !lugarCr.get().linha) {
+      if (await abrirDialogo('Falta a linha. Sem ela, o produtor não aparece em "Montar o dia da linha".', { ok: 'Salvar sem linha', cancelar: 'Escolher a linha' })) crExtra = { ...crExtra, pedirLinha: false };
+      else { $('cr-linha').focus(); return; }
+    }
     const dups = crConferirDuplicados();
     if (dups.length && !crConfirmouDup) {
       const quem = dups.map(d => d.p.nome + (d.motivo === 'mesmo WhatsApp' ? ' (mesmo WhatsApp)' : '')).join(', ');
@@ -10296,6 +10301,7 @@
     integAposGravarOS(pid, id, completo, mudancas);
     estoqueAposGravarOS(pid, id, completo);
     vendaAposGravarOS(pid, id, completo, mudancas);
+    o3AposGravarOS(pid, id, completo);
     return r;
   }
 
@@ -11769,6 +11775,16 @@
         nome.textContent = p.descricao || 'Peça';
         const c = document.createElement('div'); c.className = 'os-peca-cod'; c.textContent = [p.codigo, p.unidade, p.marcaNome].filter(Boolean).join(' · '); nome.appendChild(c);
       }
+      let avisoSem = null;
+      if (o3F && (p.avulsa || p.o360)) {
+        avisoSem = document.createElement('span'); avisoSem.className = 'o3-sempreco'; avisoSem.textContent = 'sem preço — conferir'; nome.appendChild(avisoSem);
+        const nomeAurora = (p.o360 && p.o360[0]) || p.descricao;
+        if (nomeAurora) {
+          const be = document.createElement('button'); be.type = 'button'; be.className = 'btn-secondary o3-peca-bt'; be.textContent = p.avulsa ? 'Escolher peça' : 'Trocar peça'; be.setAttribute('aria-label', be.textContent + ': ' + nomeAurora);
+          be.addEventListener('click', () => o3EscolherPeca(nomeAurora, 'os', x => o3TrocarPeca(p, nomeAurora, x)));
+          d.querySelector('.os-peca-topo').after(be);
+        }
+      }
       const q = d.querySelector('.pq'), u = d.querySelector('.pu'), v = d.querySelector('.pv');
       q.value = numTxt(p.qtd);
       u.value = numTxt(r2(p.precoUnit));
@@ -11776,7 +11792,8 @@
       q.setAttribute('aria-label', 'Quantidade de ' + (p.descricao || 'peça'));
       u.setAttribute('aria-label', 'Preço de venda unitário');
       v.setAttribute('aria-label', 'Valor da peça');
-      const recalc = () => { if (!p.valorManual) { p.valor = r2((Number(p.qtd) || 0) * (Number(p.precoUnit) || 0)); v.value = numTxt(p.valor); } pintarTotaisOS(); };
+      const recalc = () => { if (!p.valorManual) { p.valor = r2((Number(p.qtd) || 0) * (Number(p.precoUnit) || 0)); v.value = numTxt(p.valor); } pintarSem(); pintarTotaisOS(); };
+      const pintarSem = () => { if (avisoSem) avisoSem.hidden = Number(p.valor) > 0; };
       const pintarManual = () => { d.querySelector('.preco-manual').hidden = !(p.precoManual && Number(p.custoUnit) > 0); };
       // só refaz o preço quando alguém mexe no custo, na margem ou na origem: a OS salva fica como foi gravada
       const formula = () => {
@@ -11787,7 +11804,7 @@
       };
       q.addEventListener('input', () => { p.qtd = parseNum(q.value); recalc(); });
       u.addEventListener('input', () => { p.precoUnit = parseMoney(u.value); p.precoManual = true; p.valorManual = false; pintarManual(); recalc(); });
-      v.addEventListener('input', () => { p.valor = parseMoney(v.value); p.valorManual = true; pintarTotaisOS(); });
+      v.addEventListener('input', () => { p.valor = parseMoney(v.value); p.valorManual = true; pintarSem(); pintarTotaisOS(); });
       d.querySelector('.os-recalc').addEventListener('click', () => { p.precoManual = false; p.valorManual = false; formula(); });
       if (verCusto) {
         const c = d.querySelector('.pc'), m = d.querySelector('.pm'), o = d.querySelector('.po');
@@ -11802,7 +11819,7 @@
         m.addEventListener('input', () => { p.margem = m.value.trim() === '' ? null : parseNum(m.value); p.precoManual = false; p.valorManual = false; formula(); });
         o.addEventListener('change', () => { p.origem = o.value; formula(); });
       }
-      pintarManual();
+      pintarManual(); pintarSem();
       d.querySelector('.os-peca-x').addEventListener('click', () => { osPecas.splice(i, 1); renderPecasOS(); });
       box.appendChild(d);
     });
@@ -13164,10 +13181,11 @@
     const temperaturaLeite = exec && categoria === 'resfriador' && tempTxt !== '' ? parseMoney(tempTxt) : (exec ? null : ((osBase && osBase.temperaturaLeite) ?? null));
     const vacuoKpa = exec && categoria === 'ordenha' && $('visita-kpa').value ? parseNum($('visita-kpa').value) : (exec ? null : ((osBase && osBase.vacuoKpa) ?? null));
     // os campos do formato único (produto, quantidade) acompanham a peça; os valores ficam como estão
-    const pecas = osPecas.filter(p => (p.descricao || '').trim() || Number(p.valor) > 0).map(p => {
+    const lerPecas = () => osPecas.filter(p => (p.descricao || '').trim() || Number(p.valor) > 0).map(p => {
       const desc = (p.descricao || '').trim();
       return { ...p, descricao: desc, produto: desc + (p.codigo ? ' (' + p.codigo + ')' : ''), qtd: Number(p.qtd) || 0, quantidade: Number(p.qtd) || 0, precoUnit: r2(p.precoUnit), valor: r2(p.valor) };
     });
+    let pecas = lerPecas();
     const extrasOS = extrasLer({ exec, categoria, st, base: osBase });
     if (st === 'aberta' && !motivo && !osEquipProblema) { avisar('Escreva o motivo do chamado.'); return; }
     if (st === 'agendada' && (!agendadaPara || !tecnicoId)) { avisar('Para agendar, informe a data e o técnico.'); return; }
@@ -13183,6 +13201,14 @@
     if (limpAviso) {
       abrirCorretiva = await abrirDialogo(limpAviso.msg, { ok: 'Abrir OS corretiva', cancelar: 'Só salvar' });
       if (currentProdutorId !== pid || $('modal-visita').hidden) return;
+    }
+    // Ordenha360: peças sem preço, peças do que não foi feito e a OS de volta do que ficou pendente
+    let o3Fim = null;
+    if (o3F && st === 'concluida') {
+      o3Fim = await o3AntesDeConcluir(!!osBase && statusOS(osBase) === 'concluida', editingVisitaId);
+      if (!o3Fim || currentProdutorId !== pid || $('modal-visita').hidden) return;
+      osPecas = o3Fim.ficam;
+      pecas = lerPecas();
     }
     const agora = Date.now();
     const vid = editingVisitaId || novoId();
@@ -13214,6 +13240,7 @@
     if (exec) { const aprox = kmEstaAproximado(); if (aprox || (osBase && osBase.kmAproximado)) payload.kmAproximado = aprox; guardarPontoDoDia(vid, pid); }
     { const lvr = limparLevar(osLevar); if (lvr.length || (osBase && osBase.levar)) payload.levar = lvr; }
     Object.assign(payload, extrasOS.campos);
+    if (o3Fim && payload.ordenha360) o3Fim.voltas.forEach(x => { const tt = payload.ordenha360.tarefas.find(y => y.id === x.t.id); if (tt) tt.voltaId = x.id; });
     payload.revisao = marcouItens ? { itens, proximaRevisao: addMonthsISO(dataServico, MESES_ATE_REVISAO), responsavelTecnico: $('revisao-responsavel').value.trim() } : null;
     payload.fotos = gravarFotosDaVisita(pid, vid);
     const antes = osBase ? statusOS(osBase) : null;
@@ -13235,6 +13262,7 @@
     const prod = produtores.find(x => x.id === pid);
     registrarAtividade(acaoHist, 'os', vid, ((prod && prod.nome) || '') + ' · ' + numOS(payload.numero), OS_STATUS[st]);
     const gravada = { ...(osBase || {}), ...payload, id: vid };
+    if (o3Fim && o3Fim.voltas.length) o3CriarVoltas(pid, gravada, o3Fim.voltas);
     editingVisitaId = null;
     osBase = null;
     $('modal-visita').hidden = true;
@@ -16462,9 +16490,11 @@
   }
   $('orc-form-validade').addEventListener('input', pintarValidadeForm);
   $('venda-data').addEventListener('change', () => { if (formModo === 'orcamento') pintarValidadeForm(); });
+  var formO360 = null;   // o orçamento veio de uma tarefa da Aurora: { osId, tarefa }
   function abrirFormOrcamento(o, opcoes = {}) {
     abrirFormVenda(o ? { ...o, id: null, comissaoPct: config.comissaoPct, comissaoBase: config.comissaoBase } : null, opcoes);
     formModo = 'orcamento';
+    formO360 = opcoes.o360 || null;
     orcEditandoId = o ? o.id : null;
     editandoVendaId = null;
     vendaVoltarPara = opcoes.voltarPara || (o ? 'orcamento' : 'orcamentos');
@@ -16493,8 +16523,11 @@
     else {
       id = novoId();
       const agora = Date.now();
-      gravar('set', 'orcamentos/' + id, { ...campos, numero: proximoNumeroOrc(), situacao: 'rascunho', tipo: formOrigem === 'calculadora' ? 'calculadora' : 'manual', titulo: '', fornecedor: '', vendedor: viewerId || null,
+      const numero = proximoNumeroOrc();
+      gravar('set', 'orcamentos/' + id, { ...campos, ...(formO360 ? { o360: formO360 } : {}), numero, situacao: 'rascunho', tipo: formOrigem === 'calculadora' ? 'calculadora' : 'manual', titulo: '', fornecedor: '', vendedor: viewerId || null,
         criadoPor: viewerId || null, criadoEm: agora, por: viewerId || null, em: agora, vendaId: null, perdidoMotivo: '' });
+      if (formO360) o3MudarTarefa(formO360.osId, formO360.tarefa, { orcId: id, orcNumero: numero });
+      formO360 = null;
     }
     registrarAtividade(editou ? 'editou' : 'criou', 'orcamento', id, (p ? p.nome : '') + ' · ' + fmt(campos.total));
     const voltar = vendaVoltarPara === 'produtor' ? 'produtor' : 'orcamentos';
@@ -17887,7 +17920,7 @@
     ctOpts = typeof opts === 'function' ? { aoEscolher: opts } : (opts || {});
     // volta na última categoria e aba usadas neste lugar (OS, venda, estoque…)
     const memCat = lerAbaCat(ctOnde());
-    ctCat = ctOpts.categoria || (memCat && CATEGORIAS[memCat.cat] ? memCat.cat : ''); ctMarca = '';
+    ctCat = ctOpts.opcoes ? '' : ctOpts.categoria || (memCat && CATEGORIAS[memCat.cat] ? memCat.cat : ''); ctMarca = '';
     ctTipo = (memCat && memCat.tipo) || CT_MU;
     // atividade do catálogo: a da venda/OS aberta ou a das abas; dá para trocar ali mesmo
     const ativForm = ctOpts.atividade || (typeof vr !== 'undefined' && vr && !$('modal-vr').hidden && vr.ativ ? vr.ativ.get() : null);
@@ -17968,6 +18001,11 @@
       // buscando: tudo o que casou, com um título por tipo
       $('ct-tipos').hidden = true;
       mostrados = gruposPorTipo(box, lista, ctCat, CAT_MAX, linhaCatalogo);
+    } else if (ctOpts.opcoes && ctOpts.opcoes.length && !ctCat) {
+      // escolher a peça de um nome que tem várias parecidas: só elas (a busca e as categorias mostram o resto)
+      $('ct-tipos').hidden = true;
+      secao(ctOpts.opcoesTit, ctOpts.opcoes);
+      total = mostrados = ctOpts.opcoes.length;
     } else {
       // 2ª linha: abas de tipo ("Mais usadas" primeiro); a lista em ordem alfabética dentro da aba
       const filtro = x => (!ctCat || x.categoria === ctCat) && (!ctMarca || x.marca === ctMarca) && itemNaAtividade(x, ctAtiv());
@@ -25858,34 +25896,130 @@
     if (l.length === 1) return cod && l[0].codigoAurora ? { duvida: 'mesmo nome e município, mas com outro código da Aurora (' + l[0].codigoAurora + ')' } : { p: l[0], como: 'pelo nome e município' };
     return { duvida: l.length > 1 ? 'mais de um produtor com este nome' : mesmos.length ? 'mesmo nome em outro município' : 'não está no cadastro' };
   }
-  // peça pelo nome: catálogo, depois os kits, depois uma só parecida no catálogo; senão, avulsa sem preço
-  function o3Peca(nome) {
-    let x = catDoLancado(null, null, nome);
-    if (x) return x;
-    const k = normalizarBusca(nome).trim(), raiz = s => normalizarBusca(s).trim().split(/\s+/).map(t => t.replace(/s$/, '')).join(' ');
-    for (const kit of kits) for (const i of kit.itens || []) if ((i.catId || i.pecaId) && (normalizarBusca(i.descricao) === k || raiz(i.descricao) === raiz(nome))) { x = itemDoKit(i); if (x) return x; }
-    const l = (catCache && catCache.itens || []).filter(i => raiz(i.descricao) === raiz(nome) && itemNaAtividade(i, 'leite'));
-    if (l.length === 1) return l[0];
-    const b = buscarCatalogo({ texto: raiz(nome), atividade: 'leite' });
-    return b.length === 1 ? b[0] : null;
+  // ---------- as peças da Aurora ----------
+  // config/o360Pecas { pecas: { <nome simplificado>: { nome, catId, pecaId, descricao, codigo } } }: a última escolha para cada nome do relatório.
+  var o3PecasCfg = {}, o3PecasDoBanco = false;
+  const O360_SOLTAS = /^(de|do|da|dos|das|e|o|a|os|as|para|com|por|um|uma)$/;
+  const o3Termos = s => normalizarBusca(s).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(t => t && !O360_SOLTAS.test(t)).map(t => t.length > 4 && /res$/.test(t) ? t.slice(0, -2) : t.length > 3 ? t.replace(/s$/, '') : t);
+  const o3Chave = s => o3Termos(s).join(' ');
+  function aplicarO3Pecas(doc) {
+    if (DEMO_ATIVO && o3PecasDoBanco === 'demo') return;
+    o3PecasDoBanco = !!doc;
+    o3PecasCfg = {};
+    Object.entries((doc && doc.pecas) || {}).forEach(([k, v]) => { if (v && (v.catId || v.pecaId)) o3PecasCfg[k] = v; });
+    if (!$('view-admin').hidden) o3PintarPecasAdm();
   }
-  function o3Pecas(tarefas) {
-    const nomes = [...new Map(tarefas.flatMap(t => t.pecas).map(n => [normalizarBusca(n), n])).values()], out = [];
-    nomes.forEach(n => {
-      const x = o3Peca(n);
-      if (x) { const it = itemDoCatalogo(x); out.push({ ...it, descricao: x.descricao || n, qtd: 1, valor: r2(it.precoUnit), valorManual: false }); }
-      else out.push({ pecaId: null, catId: null, codigo: '', descricao: n, unidade: 'un', marcaId: '', marcaNome: '', categoria: categoriaPorPalavra(n), origem: 'dentro', aliquota: aliquotaDaOrigem('dentro'),
-        qtd: 1, custoUnit: 0, margem: Number(config.margemPadrao), precoUnit: 0, precoManual: false, valor: 0, valorManual: false, avulsa: true, tipoItem: 'produto' });
+  // x = item do catálogo, ou null para esquecer. Só o Administrador grava; para os outros vale só nesta OS.
+  function o3Lembrar(nome, x) {
+    const k = o3Chave(nome);
+    if (!k || !ehAdmin()) return;
+    const v = x ? { nome: o3Txt(nome, 80), catId: x.id || null, pecaId: x.pecaId || null, descricao: x.descricao || '', codigo: x.codigo || '' } : null;
+    if (!v && !o3PecasCfg[k]) return;
+    o3PecasCfg = { ...o3PecasCfg };
+    if (v) o3PecasCfg[k] = v; else delete o3PecasCfg[k];
+    if (DEMO_ATIVO) o3PecasDoBanco = 'demo';
+    else {
+      const quem = { atualizadoPor: viewerId || null, atualizadoEm: Date.now() };
+      if (o3PecasDoBanco) gravar('update', 'config/o360Pecas', { pecas: { [k]: v }, ...quem });   // muda só esta peça
+      else { o3PecasDoBanco = true; gravar('set', 'config/o360Pecas', { pecas: clonar(o3PecasCfg), ...quem }); }
+    }
+    o3PintarPecasAdm();
+  }
+  // { x } quando é uma só; senão { x: null, opcoes, varias }. Ordem: a escolha lembrada, o mesmo nome, os kits e a parecida.
+  function o3Achar(nome) {
+    const k = o3Chave(nome), termos = o3Termos(nome), lem = o3PecasCfg[k];
+    if (!catCache || !k) return { x: null, opcoes: [], varias: false };
+    if (lem) { const x = catDoLancado(lem.catId, lem.pecaId, null); if (x) return { x, lembrada: true, opcoes: [], varias: false }; }
+    const leite = catCache.itens.filter(i => itemNaAtividade(i, 'leite')), iguais = leite.filter(i => o3Chave(i.descricao) === k);
+    if (iguais.length === 1) return { x: iguais[0], opcoes: [], varias: false };
+    if (!iguais.length) for (const kit of kits) for (const i of kit.itens || []) if ((i.catId || i.pecaId) && o3Chave(i.descricao) === k) { const x = itemDoKit(i); if (x) return { x, opcoes: [], varias: false }; }
+    const todas = iguais.concat(leite.filter(i => !iguais.includes(i) && termos.every(t => i.busca.includes(t))));
+    if (todas.length === 1) return { x: todas[0], opcoes: [], varias: false };
+    if (todas.length) return { x: null, opcoes: todas.slice(0, 40), varias: true };
+    const x = catPorNome(nome);
+    if (x) return { x, opcoes: [], varias: false };
+    return { x: null, opcoes: leite.filter(i => i.busca.includes(termos[0])).slice(0, 40), varias: false };
+  }
+  // quantos pulsadores as tarefas citam ("pulsador 1", "pulsadores 1 e 3", "pulsadores 1 a 4", "dos pulsadores")
+  function o3PulsCitados(textos, x) {
+    const a = x.antes || {}, ns = (a.pulsadores || []).map(p => p.n), todos = ns.length || Number(a.conjuntos) || 0, set = new Set();
+    let plural = false;
+    textos.forEach(t => {
+      const s = normalizarBusca(t), re = /(?:pulsador|conjunto)(es|s)?\b\s*(?:n[o.]*\s*)?(\d+(?:\s*(?:,|e|a|\/|-)\s*\d+)*)?/g;
+      let m;
+      while ((m = re.exec(s))) {
+        if (!m[2]) { if (m[1]) plural = true; continue; }
+        const faixa = /^(\d+)\s*(?:a|-)\s*(\d+)$/.exec(m[2]);
+        if (faixa) { for (let n = Number(faixa[1]); n <= Math.min(Number(faixa[2]), 40); n++) set.add(n); }
+        else m[2].split(/\D+/).filter(Boolean).forEach(n => set.add(Number(n)));
+      }
     });
-    return out.filter((p, i) => !p.catId || out.findIndex(q => q.catId === p.catId) === i);
+    const l = [...set].filter(n => n > 0 && (ns.length ? ns.includes(n) : n <= 40));
+    return l.length || (plural && todos) || 1;
+  }
+  // teteira, mangueira curta e de pulso: 4 por conjunto; coletor, borracha da base e reparo do pulsador: 1 por pulsador citado; o resto: 1
+  function o3Qtd(nome, item, x, textos) {
+    const conj = Math.round(Number((x.antes || {}).conjuntos)) || 0, s = normalizarBusca(nome), d = s + ' ' + normalizarBusca((item && item.descricao) || '');
+    if (/teteira/.test(s) || (/mangueira/.test(s) && /curta|puls/.test(d) && !/longa|principal/.test(d))) return conj > 0 ? 4 * conj : 1;
+    if (/coletor/.test(s) || (/borracha/.test(s) && /base/.test(s)) || (/reparo/.test(s) && /puls/.test(s))) return o3PulsCitados(textos, x);
+    return 1;
+  }
+  const o3PecaNomes = p => (Array.isArray(p.o360) ? p.o360 : p.avulsa ? [p.descricao] : []).map(o3Chave).filter(Boolean);
+  const o3NomesDe = tarefas => { const m = new Map(); tarefas.forEach(t => (t.pecas || []).forEach(n => { const k = o3Chave(n); if (!k) return; if (!m.has(k)) m.set(k, { k, nome: n, textos: [] }); m.get(k).textos.push(t.texto); })); return [...m.values()]; };
+  // esc: o que foi escolhido na prévia deste relatório { <nome simplificado>: item ou 'avulsa' }
+  function o3Pecas(x, esc) {
+    const out = [];
+    o3NomesDe(x.tarefas).forEach(({ k, nome, textos }) => {
+      const e = esc && esc[k], it = e === 'avulsa' ? null : e || o3Achar(nome).x, qtd = o3Qtd(nome, it, x, textos);
+      out.push(o3PecaNova(nome, it, qtd));
+    });
+    const jun = [];
+    out.forEach(p => {
+      const q = p.catId && jun.find(y => y.catId === p.catId);
+      if (!q) { jun.push(p); return; }
+      q.o360 = q.o360.concat(p.o360); q.qtd = Math.max(q.qtd, p.qtd); q.valor = r2(q.qtd * q.precoUnit);
+    });
+    return jun;
+  }
+  function o3PecaNova(nome, x, qtd) {
+    if (x) { const it = itemDoCatalogo(x); return { ...it, descricao: x.descricao || nome, qtd, valor: r2(qtd * it.precoUnit), valorManual: false, o360: [nome] }; }
+    return { pecaId: null, catId: null, codigo: '', descricao: nome, unidade: 'un', marcaId: '', marcaNome: '', categoria: categoriaPorPalavra(nome), origem: 'dentro', aliquota: aliquotaDaOrigem('dentro'),
+      qtd, custoUnit: 0, margem: Number(config.margemPadrao), precoUnit: 0, precoManual: false, valor: 0, valorManual: false, avulsa: true, tipoItem: 'produto', o360: [nome] };
+  }
+  // "Escolher peça": o catálogo de Leite, com as parecidas na frente
+  async function o3EscolherPeca(nome, onde, cb) {
+    try { await carregarCatalogo(); } catch (e) {}
+    const a = o3Achar(nome), k = o3Chave(nome), lem = o3PecasCfg[k], x = a.x;
+    const opcoes = a.opcoes.length ? a.opcoes : (() => { const t = o3Termos(nome), l = (catCache ? catCache.itens : []).filter(i => itemNaAtividade(i, 'leite')), todas = l.filter(i => t.every(y => i.busca.includes(y))); return (todas.length ? todas : l.filter(i => i.busca.includes(t[0]))).slice(0, 40); })();
+    if (x && lem && !opcoes.includes(x)) opcoes.unshift(x);
+    abrirCatalogo({ onde, atividade: 'leite', titulo: 'Escolher peça: ' + nome, opcoes, opcoesTit: opcoes.length ? 'Parecidas com "' + nome + '"' : '', aoEscolher: y => { o3Lembrar(nome, y.avulsa ? null : y); cb(y); } });
+  }
+  $('adm-sec-o360').addEventListener('toggle', () => { if ($('adm-sec-o360').open) o3PintarPecasAdm(); });
+  function o3PintarPecasAdm() {
+    const box = $('o3-pecas');
+    if (!box || !ehAdmin()) return;
+    const nomes = new Map(Object.entries(o3PecasCfg).map(([k, v]) => [k, v.nome || k]));
+    ordensIndice.forEach(o => { if (o.ordenha360) (o.ordenha360.tarefas || []).forEach(t => (t.pecas || []).forEach(n => { const k = o3Chave(n); if (k && !nomes.has(k)) nomes.set(k, n); })); });
+    O360_RAPIDOS.forEach(([, n]) => { const k = n && o3Chave(n); if (k && !nomes.has(k)) nomes.set(k, n); });
+    box.innerHTML = '';
+    [...nomes].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR')).forEach(([k, n]) => {
+      const v = o3PecasCfg[k], d = document.createElement('div'), s = document.createElement('span'), b = document.createElement('b'), t = document.createElement('div');
+      d.className = 'o3-peca'; d.dataset.k = k; b.textContent = n; t.className = 'leite-ficha-sub';
+      t.textContent = v ? [v.descricao, v.codigo].filter(Boolean).join(' · ') : 'Ainda não escolhida';
+      s.append(b, t); d.appendChild(s);
+      const bt = (r, fn) => { const y = document.createElement('button'); y.type = 'button'; y.className = 'btn-secondary'; y.textContent = r; y.setAttribute('aria-label', r + ': ' + n); y.addEventListener('click', fn); d.appendChild(y); };
+      bt(v ? 'Trocar' : 'Escolher peça', () => o3EscolherPeca(n, 'levar', () => {}));
+      if (v) bt('Tirar', () => o3Lembrar(n, null));
+      box.appendChild(d);
+    });
   }
   // cria a OS; devolve false se o relatório já virou OS
-  async function o3Criar(x, pid, folhas) {
+  async function o3Criar(x, pid, folhas, esc) {
     if (!x.dataAvaliacao || o3JaTem(x)) return false;
     const id = o3Id(x), agora = Date.now();
     if (navigator.onLine !== false && dbRef) { try { const d = await comPrazo(dbRef.doc('ordens/' + id).get(), 6000); if (d && d.exists) return false; } catch (e) {} }
     try { await carregarCatalogo(); } catch (e) {}
-    const pecas = o3Pecas(x.tarefas), total = r2(pecas.reduce((s, p) => s + (Number(p.valor) || 0), 0)), p = produtorPorId(pid);
+    const pecas = o3Pecas(x, esc), total = r2(pecas.reduce((s, p) => s + (Number(p.valor) || 0), 0)), p = produtorPorId(pid);
     const doc = {
       numero: proximoNumeroOS(), status: 'aberta', tipo: 'corretiva', categoria: 'ordenha', atividade: 'leite', data: todayISO(), motivo: 'Avaliação Aurora de ' + fmtDate(x.dataAvaliacao), urgencia: 'normal',
       equipamentoProblema: null, equipamentos: [], equipamentosNomes: {}, pecas, totalPecas: total, maoDeObra: 0, total, fotos: [],
@@ -26018,10 +26152,11 @@
       const c = { x, ja: rep || o3JaTem(x), erro: !x.dataAvaliacao ? 'Sem a data da avaliação.' : !x.produtor && !x.codigo ? 'Sem produtor.' : '', pid: null, como: '', duvida: '' };
       const a = o3Produtor(x);
       c.pid = a.p ? a.p.id : null; c.como = a.como || ''; c.duvida = a.duvida || '';
-      c.sel = !c.ja && !c.erro && !!c.pid;
+      c.sel = !c.ja && !c.erro && !!c.pid; c.esc = {};
       return c;
     });
     o3PintarPrevia();
+    carregarCatalogo().then(() => { if (o3Imp && !$('modal-o360').hidden) o3PintarPrevia(); }).catch(() => {});   // as peças saem do catálogo
     $('modal-o360').hidden = false;
     $('modal-o360').querySelector('.modal-sheet').scrollTop = 0;
     return true;
@@ -26055,15 +26190,33 @@
         const bt = (rot, fn) => { const y = document.createElement('button'); y.type = 'button'; y.className = 'btn-secondary'; y.textContent = rot; y.addEventListener('click', fn); st.appendChild(y); };
         const usar = pid => { c.pid = pid; c.como = 'escolhido por você'; c.sel = true; o3PintarPrevia(); };
         bt(p ? 'Trocar produtor' : 'Escolher produtor', () => escolherProdutor('Quem é ' + (x.produtor || 'este produtor') + '?', usar));
-        if (!p) bt('+ Cadastrar', () => abrirCadastroRapido(x.produtor, id => usar(id), { cidade: cidadeDoNome(x.municipio), codigoAurora: x.codigo }));
+        if (!p) bt('+ Cadastrar', () => abrirCadastroRapido(x.produtor, id => usar(id), { cidade: cidadeDoNome(x.municipio), codigoAurora: x.codigo, pedirLinha: true }));
       }
       d.appendChild(st);
-      if (!c.ja) { o3Ul(d, 'Para o técnico', x.tarefas.map(y => y.texto)); o3Ul(d, 'Do produtor', x.doProdutor); o3Ul(d, 'Alertas', x.alertas); }
+      if (!c.ja) { o3Ul(d, 'Para o técnico', x.tarefas.map(y => y.texto)); o3PintarPecasPrevia(d, c); o3Ul(d, 'Do produtor', x.doProdutor); o3Ul(d, 'Alertas', x.alertas); }
       box.appendChild(d);
     });
     const ja = o3Imp.filter(c => c.ja).length, sem = o3Imp.filter(c => !c.ja && !c.erro && !c.pid).length;
     $('o3i-sub').textContent = plural(o3Imp.length, 'relatório', 'relatórios') + (ja ? ' · ' + plural(ja, 'já importado', 'já importados') : '') + (sem ? ' · ' + sem + ' sem produtor' : '') + '.';
     o3BotaoPrevia();
+  }
+  function o3PintarPecasPrevia(d, c) {
+    const l = o3NomesDe(c.x.tarefas);
+    if (!l.length) return;
+    const h = document.createElement('div'); h.className = 'section-label'; h.style.margin = '4px 0 0'; h.textContent = 'Peças (' + l.length + ')'; d.appendChild(h);
+    if (!catCache) { const v = document.createElement('div'); v.className = 'leite-ficha-sub'; v.textContent = 'Abrindo o catálogo…'; d.appendChild(v); return; }
+    l.forEach(({ k, nome, textos }) => {
+      const a = o3Achar(nome), e = c.esc[k], it = e === 'avulsa' ? null : e || a.x;
+      const r = document.createElement('div'), s = document.createElement('span'), b = document.createElement('b'), t = document.createElement('div'), y = document.createElement('button');
+      r.className = 'o3-peca'; r.dataset.k = k;
+      b.textContent = numTxt(o3Qtd(nome, it, c.x, textos)) + ' × ' + nome;
+      t.className = it ? 'leite-ficha-sub' : 'o3-sempreco';
+      t.textContent = it ? [it.descricao, it.codigo, a.lembrada && !e ? 'lembrada' : ''].filter(Boolean).join(' · ') : a.varias && e !== 'avulsa' ? 'Tem ' + a.opcoes.length + ' parecidas no catálogo' : 'sem preço — conferir';
+      if (it && !(itemDoCatalogo(it).precoUnit > 0)) { const z = document.createElement('div'); z.className = 'o3-sempreco'; z.textContent = 'sem preço — conferir'; s.append(b, t, z); } else s.append(b, t);
+      y.type = 'button'; y.className = 'btn-secondary'; y.textContent = it ? 'Trocar' : 'Escolher peça'; y.setAttribute('aria-label', y.textContent + ': ' + nome);
+      y.addEventListener('click', () => o3EscolherPeca(nome, 'levar', z => { c.esc[k] = z.avulsa ? 'avulsa' : z; o3PintarPrevia(); }));
+      r.append(s, y); d.appendChild(r);
+    });
   }
   function o3BotaoPrevia() { const n = o3Imp.filter(c => c.sel && c.pid && !c.ja).length; $('o3i-importar').disabled = !n; $('o3i-importar').textContent = n ? 'Importar ' + n : 'Importar'; }
   $('o3i-cancelar').addEventListener('click', () => { o3Imp = null; $('modal-o360').hidden = true; o3VoltarForm(false); });
@@ -26071,16 +26224,17 @@
     const l = o3Imp.filter(c => c.sel && c.pid && !c.ja), b = $('o3i-importar');
     b.disabled = true; b.textContent = 'Importando…';
     let n = 0, ja = 0;
-    for (const c of l) { if (await o3Criar(c.x, c.pid)) n++; else ja++; }
+    for (const c of l) { if (await o3Criar(c.x, c.pid, null, c.esc)) n++; else ja++; }
     o3Imp = null;
     $('modal-o360').hidden = true;
     o3VoltarForm(true);
     avisar(plural(n, 'OS criada', 'OS criadas') + ' em "Para agendar".' + (ja ? ' ' + plural(ja, 'já importado foi pulado', 'já importados foram pulados') + '.' : '') + ' Confira as peças sem preço antes de concluir.');
+    o3PintarPecasAdm();
   });
 
   // ---------- na OS: tarefas, o que é do produtor, alertas e as medições ----------
   var o3F = null;   // o que está na OS aberta: { d, tarefas, depois }
-  const o3Conta = d => { const l = (d && d.tarefas) || [], n = s => l.filter(t => t.sit === s).length; return { n: l.length, arrumado: n('arrumado'), pendente: n('pendente'), nao: n('nao'), falta: l.filter(t => !t.sit).length }; };
+  const o3Conta = d => { const l = o3Vivas(d), n = s => l.filter(t => t.sit === s).length; return { n: l.length, arrumado: n('arrumado'), pendente: n('pendente'), nao: n('nao'), falta: l.filter(t => !t.sit).length }; };
   function o3Prazo(o) {
     if (!o || !o.ordenha360 || !o.prazoAurora || !osAtiva(o)) return null;
     const d = diasAte(o.prazoAurora);
@@ -26131,7 +26285,9 @@
       const pintar = () => { bs.querySelectorAll('button').forEach(b => { const on = b.dataset.s === t.sit; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }); obs.hidden = !t.sit || (t.sit === 'arrumado' && !t.obs); };
       Object.entries(O360_SIT).forEach(([k, r]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao'; b.dataset.s = k; b.textContent = r; b.addEventListener('click', () => { t.sit = t.sit === k ? '' : k; pintar(); }); bs.appendChild(b); });
       pintar();
-      it.append(x, bs, obs); box.appendChild(it);
+      it.append(x, bs, obs);
+      o3PintarExtras(it, t);
+      box.appendChild(it);
     });
     const bloco = (tit, l, cls) => { if (!l || !l.length) return; const b = document.createElement('div'); b.className = 'o3-bloco' + (cls ? ' ' + cls : ''); o3Ul(b, tit, l); ot.appendChild(b); };
     bloco('Do produtor', d.doProdutor);
@@ -26169,8 +26325,10 @@
   }
   OS_EXTRAS.push({
     preparar(existing) {
-      const d = existing && existing.ordenha360;
-      o3F = d ? { d, tarefas: clonar(d.tarefas || []), depois: clonar(d.depois || {}) } : null;
+      const d = existing && existing.ordenha360, tinha = !!o3F;
+      o3F = d ? { d, tarefas: clonar(o3Vivas(d)), depois: clonar(d.depois || {}), osId: existing.id } : null;
+      if (o3F || tinha) renderPecasOS();
+      if (o3F) carregarCatalogo().catch(() => {});
       if (o3F) { o3PintarTarefas(); o3PintarMed(); }
       o3Pintar();
     },
@@ -26188,7 +26346,15 @@
       const s = document.createElement('span'); s.className = 'leite-ficha-sub'; s.textContent = [plural(c.n, 'tarefa', 'tarefas'), c.arrumado ? c.arrumado + ' arrumado' : '', c.pendente ? c.pendente + ' com peça pendente' : '', c.nao ? c.nao + ' não quis' : ''].filter(Boolean).join(' · '); x.appendChild(s);
       if (pz) { const z = document.createElement('span'); z.className = 'o3-prazo' + (pz.cls ? ' o3-' + pz.cls : ''); z.textContent = pz.txt; x.appendChild(z); }
       card.appendChild(x);
-      if (osConcluida(v) && podeVer('exportar')) { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao'; b.textContent = 'Relatório de retorno para a Aurora'; b.addEventListener('click', e => { e.stopPropagation(); o3Enviar(v, currentProdutorId, b); }); card.appendChild(b); }
+      const linha = (t, ok) => { const y = document.createElement('div'); y.className = 'o3-volta' + (ok ? ' ok' : ''); y.textContent = t; card.appendChild(y); };
+      if (d.volta) linha('Volta da ' + o3NumDe(d.volta.os, d.volta.numero), true);
+      (d.tarefas || []).forEach(y => { const w = o3VoltaDe(y); if (w) linha('Peça pendente: ' + numOS(w.numero) + ' (' + OS_STATUS[statusOS(w)].toLowerCase() + ') · ' + y.texto, osConcluida(w)); const n = o3OrcTxt(v.id, y); if (n) linha(n + ' · ' + y.texto, true); });
+      const bt = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao'; b.textContent = t; b.addEventListener('click', e => { e.stopPropagation(); fn(b); }); card.appendChild(b); };
+      if (osConcluida(v) && podeVer('exportar')) {
+        bt(d.volta ? 'Retorno complementar para a Aurora' : 'Relatório de retorno para a Aurora', b => o3Enviar(v, currentProdutorId, b));
+        const feitas = [...new Set((d.tarefas || []).map(o3VoltaDe).filter(w => w && osConcluida(w)))];
+        feitas.forEach(w => bt('Retorno complementar para a Aurora' + (feitas.length > 1 ? ' · ' + numOS(w.numero) : ''), async b => { const c = await osCompleta(w.produtorId, w.id); if (c) o3Enviar({ ...c, id: w.id }, w.produtorId, b); else avisar('Não consegui abrir a OS de volta agora. Tente com internet.'); }));
+      }
     },
     resumo(o, soTexto) {
       if (!o.ordenha360) return [];
@@ -26197,6 +26363,142 @@
       return out;
     }
   });
+
+  // ---------- peça pendente: a OS de volta ----------
+  // A volta é uma OS com ordenha360.volta = { os, numero, tarefa } e id fixo (vt_<OS>_<tarefa>): em dois aparelhos, continua uma só.
+  // A tarefa da original guarda voltaId; concluída a volta, a tarefa vira "Arrumado" (na tela, na hora; no banco, por o3AposGravarOS).
+  const o3OS = id => (id && ordensIndice.find(o => o.id === id && !o.arquivado)) || null;
+  const o3VoltaDe = t => { const w = t && o3OS(t.voltaId); return w && statusOS(w) !== 'cancelada' ? w : null; };
+  const o3NumDe = (id, n) => { const o = o3OS(id); return numOS(o ? o.numero : n); };
+  const o3Sit = w => { const t = ((w.ordenha360 && w.ordenha360.tarefas) || [])[0]; return (t && t.sit) || 'arrumado'; };
+  // as tarefas como estão agora, com o que a volta já resolveu
+  function o3Vivas(d, fundo = 0) {
+    return ((d && d.tarefas) || []).map(t => {
+      const w = t.sit === 'pendente' && fundo < 6 && o3VoltaDe(t);
+      if (!w || !osConcluida(w)) return t;
+      const x = o3Vivas(w.ordenha360, fundo + 1)[0], sit = (x && x.sit) || 'arrumado';
+      return sit === 'pendente' ? t : { ...t, sit };
+    });
+  }
+  function o3VoltasAbertas(o, fundo = 0) {
+    return ((o.ordenha360 && o.ordenha360.tarefas) || []).map(o3VoltaDe).filter(Boolean).flatMap(w => osAtiva(w) ? [w] : fundo < 6 ? o3VoltasAbertas(w, fundo + 1) : []);
+  }
+  const o3Citam = (p, tarefas) => { const ns = o3PecaNomes(p); return tarefas.filter(t => (t.pecas || []).some(n => ns.includes(o3Chave(n)))); };
+  // devolve null (voltar para a OS) ou { ficam, voltas: [{ t, id, pecas }] }
+  async function o3AntesDeConcluir(jaConcluida, osId) {
+    try { await carregarCatalogo(); } catch (e) {}
+    const tar = o3F.tarefas, antes = new Map((o3F.d.tarefas || []).map(t => [t.id, t.sit]));
+    const pend = tar.filter(t => t.sit === 'pendente' && osId && !o3VoltaDe(t) && !(jaConcluida && antes.get(t.id) === 'pendente'));
+    let ficam = osPecas.slice();
+    if (!jaConcluida) {
+      // peça do que o produtor não quis, ou que já está num orçamento: não cobrar junto
+      const fora = ficam.filter(p => { if (!(Number(p.valor) > 0)) return false; const c = o3Citam(p, tar); return c.length && c.every(t => t.sit === 'nao' || o3Orc(o3F.osId, t)); });
+      if (fora.length && await abrirDialogo('Estas peças são de tarefas que o produtor não quis ou que já estão em orçamento: ' + listaE(fora.map(p => p.descricao || 'Peça')) + '. Tirar da OS para não cobrar?', { ok: 'Tirar da OS', cancelar: 'Deixar na OS' })) ficam = ficam.filter(p => !fora.includes(p));
+    }
+    const voltas = pend.map(t => ({ t, id: 'vt_' + osId + '_' + t.id, pecas: [] })), levou = new Set();
+    voltas.forEach(v => {
+      const dela = ficam.filter(p => o3Citam(p, [v.t]).length);
+      dela.forEach(p => {
+        const so = o3Citam(p, tar).every(x => pend.includes(x));
+        if (so && !levou.has(p)) { levou.add(p); v.pecas.push(clonar(p)); }
+        else if (!so) v.pecas.push({ ...clonar(p), qtd: 1, valor: p.valorManual ? 0 : r2(Number(p.precoUnit) || 0), valorManual: false });   // a outra parte já foi usada: 1 para conferir
+      });
+      // o técnico tinha tirado da OS, mas a tarefa pede
+      const tem = osPecas.some(p => o3Citam(p, [v.t]).length);
+      if (!tem && (v.t.pecas || []).length && !o3Orc(o3F.osId, v.t)) v.pecas = o3Pecas({ antes: o3F.d.antes, tarefas: [v.t] });
+    });
+    ficam = ficam.filter(p => !levou.has(p));
+    if (!jaConcluida) {
+      const sem = ficam.filter(p => (p.avulsa || p.o360) && (p.descricao || '').trim() && !(Number(p.valor) > 0));
+      if (sem.length && !(await abrirDialogo('Sem preço (R$ 0,00): ' + listaE(sem.map(p => p.descricao)) + '. Concluir assim mesmo?', { ok: 'Concluir sem preço', cancelar: 'Voltar e conferir' }))) { abrirDobraDe($('os-pecas-lista')); $('os-pecas-lista').scrollIntoView({ block: 'center' }); return null; }
+    }
+    return { ficam, voltas };
+  }
+  function o3CriarVoltas(pid, v, voltas) {
+    const d = v.ordenha360, agora = Date.now(), p = produtorPorId(pid);
+    let n = 0, num = proximoNumeroOS();
+    voltas.forEach(x => {
+      if (ordensIndice.some(o => o.id === x.id)) return;
+      const total = r2(x.pecas.reduce((s, y) => s + (Number(y.valor) || 0), 0)), { voltaId, orcId, orcNumero, ...t } = x.t;
+      const doc = {
+        numero: Math.max(num, proximoNumeroOS()), status: 'aberta', tipo: 'corretiva', categoria: 'ordenha', atividade: 'leite', data: todayISO(), motivo: 'Voltar: ' + t.texto + (t.obs ? ' (' + t.obs + ')' : ''), urgencia: 'normal',
+        equipamentoProblema: null, equipamentos: (v.equipamentos || []).slice(), equipamentosNomes: { ...(v.equipamentosNomes || {}) }, pecas: x.pecas, totalPecas: total, maoDeObra: 0, total, fotos: [],
+        ...(v.tecnicoId ? { tecnicoId: v.tecnicoId } : {}), retornoDe: v.id, prazoAurora: v.prazoAurora || d.prazo || '',
+        ordenha360: { codigo: d.codigo || '', produtor: d.produtor || '', municipio: d.municipio || '', dataAvaliacao: d.dataAvaliacao || '', prazo: d.prazo || '', tecnicoAurora: d.tecnicoAurora || '', antes: d.antes || {}, tarefas: [{ ...t, sit: '' }], doProdutor: [], alertas: [], folhas: [], depois: {},
+          volta: { os: v.id, numero: v.numero || null, tarefa: t.id } },
+        criadoPor: viewerId || null, criadoEm: agora + n, historico: [{ acao: 'abriu', status: 'aberta', por: viewerId || null, em: agora }]
+      };
+      num = doc.numero + 1; n++;
+      gravarOS(pid, x.id, doc);
+      registrarAtividade('abriu', 'os', x.id, ((p && p.nome) || '') + ' · ' + numOS(doc.numero), 'volta da ' + numOS(v.numero));
+    });
+    if (n) avisoRapido(plural(n, 'OS de volta criada', 'OS de volta criadas') + ' em "Para agendar".');
+  }
+  // muda uma tarefa de uma OS gravada (sem mexer no resto)
+  function o3MudarTarefa(osId, tarefaId, campos) {
+    const o = o3OS(osId), l = o && o.ordenha360 && o.ordenha360.tarefas;
+    if (!l || !l.some(t => t.id === tarefaId)) return;
+    const m = { ordenha360: { tarefas: l.map(t => t.id === tarefaId ? { ...t, ...campos } : t) } };
+    gravar('update', 'produtores/' + o.produtorId + '/visitas/' + osId, m);
+    gravar('update', 'ordens/' + osId, m);
+  }
+  // concluiu (ou reabriu) a volta: acerta a tarefa da original, e a da original dela, se for volta de volta
+  function o3AposGravarOS(pid, id, v) {
+    try {
+      const a = v && v.ordenha360 && v.ordenha360.volta;
+      if (!a || v.arquivado) return;
+      const o = o3OS(a.os), t = o && o.ordenha360 && (o.ordenha360.tarefas || []).find(x => x.id === a.tarefa);
+      if (!t || t.voltaId !== id) return;
+      const sit = osConcluida({ ...v, id }) ? o3Sit({ ordenha360: v.ordenha360 }) : 'pendente';
+      if (t.sit === sit || (t.sit !== 'pendente' && t.fechadaPor !== id)) return;
+      o3MudarTarefa(a.os, a.tarefa, { sit, fechadaPor: sit === 'pendente' ? null : id });
+      const pai = o3OS(a.os);
+      if (pai && pai.ordenha360 && pai.ordenha360.volta) o3AposGravarOS(pid, a.os, pai);
+    } catch (e) { extraErro(e); }
+  }
+  // ---------- peça escolhida na OS e orçamento da tarefa ----------
+  function o3TrocarPeca(p, nome, x) {
+    const i = osPecas.indexOf(p);
+    if (i < 0) return;
+    if (x.avulsa) { if (x.texto) p.descricao = x.texto; p.o360 = p.o360 || [nome]; renderPecasOS(); return; }
+    const nova = { ...o3PecaNova(nome, x, Number(p.qtd) || 1), o360: p.o360 || [nome] };
+    const textos = o3F ? o3Citam({ o360: nova.o360 }, o3F.tarefas).map(t => t.texto) : [];
+    // se a quantidade ainda é a sugerida, refaz com o item escolhido (a curta, por exemplo, é 4 por conjunto)
+    if (o3F && p.avulsa && Number(p.qtd) === o3Qtd(nome, null, o3F.d, textos)) nova.qtd = o3Qtd(nome, x, o3F.d, textos);
+    nova.valor = r2(nova.qtd * nova.precoUnit);
+    const ja = osPecas.find(y => y !== p && y.catId && y.catId === nova.catId);
+    if (ja) { ja.o360 = [...new Set((ja.o360 || []).concat(nova.o360))]; ja.qtd = Math.max(Number(ja.qtd) || 0, nova.qtd); if (!ja.valorManual) ja.valor = r2(ja.qtd * (Number(ja.precoUnit) || 0)); osPecas.splice(i, 1); }
+    else osPecas[i] = nova;
+    renderPecasOS();
+  }
+  const o3Orc = (osId, t) => orcamentosTodos.find(o => !o.arquivado && (o.id === t.orcId || (o.o360 && o.o360.osId === osId && o.o360.tarefa === t.id))) || null;
+  function o3OrcTxt(osId, t) {
+    const o = o3Orc(osId, t), n = o ? o.numero : !podeVer('vendas') && t.orcId ? t.orcNumero : null;
+    return Number(n) > 0 ? 'orçamento nº ' + n : '';
+  }
+  function o3PintarExtras(it, t) {
+    const w = o3VoltaDe(t), orc = o3Orc(o3F.osId, t), txt = o3OrcTxt(o3F.osId, t);
+    if (w) { const x = document.createElement('div'); x.className = 'o3-volta' + (osConcluida(w) ? ' ok' : ''); x.textContent = 'OS de volta: ' + numOS(w.numero) + ' (' + OS_STATUS[statusOS(w)].toLowerCase() + ')'; it.appendChild(x); }
+    if (!podeLancar('vendas') || !o3F.osId || osStatus === 'cancelada') { if (txt) { const x = document.createElement('div'); x.className = 'o3-volta ok'; x.textContent = txt; it.appendChild(x); } return; }
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'os-acao o3-orc'; b.textContent = txt ? txt.charAt(0).toUpperCase() + txt.slice(1) : 'Fazer orçamento'; b.setAttribute('aria-label', b.textContent + ': ' + t.texto);
+    b.addEventListener('click', async () => {
+      const pid = currentProdutorId, osId = o3F.osId, itens = o3ItensOrc(t);
+      if (!(await salvarOSDoForm())) return;   // guarda o que já foi feito na OS antes de sair dela
+      if (orc) { abrirOrcamento(orc.id, 'produtor'); return; }
+      abrirFormOrcamento(null, { itens: await itens, produtorId: pid, atividade: 'leite', voltarPara: 'produtor', o360: { osId, tarefa: t.id } });
+    });
+    it.appendChild(b);
+  }
+  async function o3ItensOrc(t) {
+    const pecas = clonar(osPecas), d = o3F.d;
+    try { await carregarCatalogo(); } catch (e) {}
+    const l = pecas.filter(p => o3Citam(p, [t]).length), usar = l.length ? l : o3Pecas({ antes: d.antes, tarefas: [t] });
+    if (!usar.length) return [{ produto: t.texto, quantidade: 1 }];
+    return usar.map(p => {
+      const { qtd, valor, valorManual, descricao, avulsa, o360, ...x } = p;
+      return { ...x, produto: descricao + (p.codigo ? ' (' + p.codigo + ')' : ''), quantidade: Number(qtd) || 1 };
+    });
+  }
 
   // ---------- relatório de retorno para a Aurora (sem preço, custo ou margem) ----------
   async function pdfO360(v, pid) {
@@ -26207,10 +26509,10 @@
     let y;
     const topo = primeira => {
       doc.setFillColor(...VERDE); doc.rect(0, 0, W, primeira ? 34 : 11, 'F'); doc.setFillColor(...OURO); doc.rect(0, primeira ? 34 : 11, W, 1.2, 'F');
-      if (!primeira) { fonte(9, 'bold'); cor([255, 255, 255]); doc.text(pdfTxt('Retorno Ordenha360 · ' + (p.nome || '')), M, 7.3); y = 20; return; }
+      if (!primeira) { fonte(9, 'bold'); cor([255, 255, 255]); doc.text(pdfTxt((d.volta ? 'Retorno complementar' : 'Retorno') + ' Ordenha360 · ' + (p.nome || '')), M, 7.3); y = 20; return; }
       doc.setFillColor(255, 255, 255); doc.roundedRect(M, 8, 46, 17, 3, 3, 'F');
       try { doc.addImage(logoParaPdf(), 'PNG', M + 2, 10.96, 42, 11.08, 'logo', 'FAST'); } catch (e) {}
-      cor([255, 255, 255]); fonte(16, 'bold'); doc.text('Relatório de retorno para a Aurora', M + 52, 16); fonte(9.5); doc.text(pdfTxt('Ordenha360 · ' + numOS(v.numero)), M + 52, 22.5);
+      cor([255, 255, 255]); fonte(16, 'bold'); doc.text(d.volta ? 'Retorno complementar para a Aurora' : 'Relatório de retorno para a Aurora', M + 52, 16); fonte(9.5); doc.text(pdfTxt('Ordenha360 · ' + numOS(v.numero) + (d.volta ? ' · volta da ' + o3NumDe(d.volta.os, d.volta.numero) : '')), M + 52, 22.5);
       y = 46;
     };
     const garantir = h => { if (y + h > H - 16) { doc.addPage(); topo(false); } };
@@ -26224,7 +26526,7 @@
     [['Código na Aurora', d.codigo || p.codigoAurora || '-'], ['Data da avaliação', fmtDate(d.dataAvaliacao)], ['Data da visita', fmtDate(v.data)], ['Prazo', d.prazo ? fmtDate(d.prazo) : 'sem prazo'], ['Técnico da Aurora', d.tecnicoAurora || '-'], ['Técnico da Auriverde', nomeReal(v.tecnicoId) || '-']]
       .forEach(([r, t], i) => { const x = M + (i % 3) * (LARG / 3); fonte(7.5, 'bold'); cor(SUAVE); doc.text(pdfTxt(r).toUpperCase(), x, y); fonte(10, 'bold'); cor(TINTA); doc.text(doc.splitTextToSize(pdfTxt(t), LARG / 3 - 4).slice(0, 1), x, y + 4.8); if (i % 3 === 2) y += 11; });
     titulo('O que foi feito');
-    (d.tarefas || []).forEach(t => {
+    o3Vivas(d).forEach(t => {
       const sit = O360_SIT[t.sit] || 'Sem resposta', l = doc.splitTextToSize(pdfTxt(t.texto), LARG - 46), o = t.obs ? doc.splitTextToSize(pdfTxt('Obs.: ' + t.obs), LARG - 46) : [];
       garantir((l.length + o.length) * 4.7 + 3);
       fonte(9.5, 'bold'); cor(t.sit === 'arrumado' ? VERDE : t.sit ? VERMELHO : SUAVE); doc.text(pdfTxt(sit), W - M, y, { align: 'right' });
@@ -26234,10 +26536,12 @@
     });
     if (v.descricao) { titulo('Serviço feito'); texto(v.descricao); }
     if ((d.doProdutor || []).length) { titulo('Ficou com o produtor'); d.doProdutor.forEach(t => texto('• ' + t)); }
-    titulo('Medições: antes (Aurora) e depois (Auriverde)');
+    // no complementar, só o que foi medido na volta
+    const meds = o3Linhas(d).filter((l, i, tudo) => !d.volta || (l.titulo ? tudo.slice(i + 1, i + 1 + O360_PULS.length).some(x => x.depois) : l.depois));
+    if (meds.length) titulo('Medições: antes (Aurora) e depois (Auriverde)');
     const cab = () => { doc.setFillColor(...VERDE); doc.rect(M, y - 4.6, LARG, 7, 'F'); fonte(8.5, 'bold'); cor([255, 255, 255]); doc.text('Medida', M + 2, y); doc.text('Antes', M + LARG * .6, y, { align: 'center' }); doc.text('Depois', M + LARG * .86, y, { align: 'center' }); y += 6.5; };
-    garantir(16); cab();
-    o3Linhas(d).forEach(l => {
+    if (meds.length) { garantir(16); cab(); }
+    meds.forEach(l => {
       if (y + 6 > H - 16) { doc.addPage(); topo(false); cab(); }
       if (l.titulo) { doc.setFillColor(...FUNDO); doc.rect(M, y - 4.2, LARG, 6, 'F'); fonte(9, 'bold'); cor(TINTA); doc.text(doc.splitTextToSize(pdfTxt(l.titulo), LARG - 4).slice(0, 1), M + 2, y); y += 6; return; }
       fonte(9.2); cor(TINTA); doc.text(pdfTxt(l.rot), M + 2, y);
@@ -26245,7 +26549,7 @@
       cel(l.antes, M + LARG * .6, l.foraA); cel(l.depois, M + LARG * .86, l.foraD);
       doc.setDrawColor(...LINHA); doc.setLineWidth(0.2); doc.line(M, y + 1.6, W - M, y + 1.6); y += 5.8;
     });
-    texto('! = fora do limite: Limp acima de 5%, queda acima de 2 kPa, pulsos fora de 55 a 65 ou vácuo do pulsador a mais de 2 kPa da linha.', { tam: 8, cor: SUAVE });
+    if (meds.length) texto('! = fora do limite: Limp acima de 5%, queda acima de 2 kPa, pulsos fora de 55 a 65 ou vácuo do pulsador a mais de 2 kPa da linha.', { tam: 8, cor: SUAVE });
     const fotos = [];
     for (const f of (v.fotos || []).slice(0, 4)) fotos.push((await obterFoto(pid, f.id)).url || f.mini);
     if (fotos.length) { titulo('Fotos'); const fw = (LARG - 12) / 4, fh = fw * .75; garantir(fh + 4); fotos.forEach((s, i) => { try { doc.addImage(s, 'JPEG', M + i * (fw + 4), y, fw, fh); } catch (e) {} }); y += fh + 5; }
@@ -26266,8 +26570,8 @@
     let ok = false;
     try {
       const { blob, p } = await pdfO360(v, pid), d = v.ordenha360;
-      osPdfAtual = { blob, nome: nomeArquivoDemo('retorno-aurora-' + slug(p.nome || d.produtor || 'produtor') + '-' + v.data + '.pdf'), v, p: { nome: p.nome, telefone: auroraContato.fone }, titulo: 'Retorno para a Aurora', sub: (p.nome || '') + ' · ' + numOS(v.numero), aurora: true,
-        msg: 'Olá' + (auroraContato.nome ? ', ' + primeiroNome(auroraContato.nome) : '') + '! Segue o retorno do Ordenha360 de ' + (p.nome || d.produtor) + (d.codigo ? ' (código ' + d.codigo + ')' : '') + ', avaliação de ' + fmtDate(d.dataAvaliacao) + '.' };
+      osPdfAtual = { blob, nome: nomeArquivoDemo((d.volta ? 'retorno-complementar-aurora-' : 'retorno-aurora-') + slug(p.nome || d.produtor || 'produtor') + '-' + v.data + '.pdf'), v, p: { nome: p.nome, telefone: auroraContato.fone }, titulo: d.volta ? 'Retorno complementar para a Aurora' : 'Retorno para a Aurora', sub: (p.nome || '') + ' · ' + numOS(v.numero), aurora: true,
+        msg: 'Olá' + (auroraContato.nome ? ', ' + primeiroNome(auroraContato.nome) : '') + '! Segue o retorno ' + (d.volta ? 'complementar ' : '') + 'do Ordenha360 de ' + (p.nome || d.produtor) + (d.codigo ? ' (código ' + d.codigo + ')' : '') + ', avaliação de ' + fmtDate(d.dataAvaliacao) + '.' };
       mostrarPdfOS();
       opDepois = depois || null;
       ok = true;
@@ -26287,15 +26591,15 @@
   // concluiu uma OS do Ordenha360: oferece o relatório antes do retorno
   async function o3Oferecer(pid, v, depois) {
     if (!v.ordenha360 || !podeVer('exportar')) { depois(); return; }
-    if (await abrirDialogo('Gerar o relatório de retorno para a Aurora?', { ok: 'Gerar relatório', cancelar: 'Agora não' })) o3Enviar(v, pid, null, depois);
+    if (await abrirDialogo(v.ordenha360.volta ? 'Gerar o retorno complementar para a Aurora?' : 'Gerar o relatório de retorno para a Aurora?', { ok: 'Gerar relatório', cancelar: 'Agora não' })) o3Enviar(v, pid, null, depois);
     else depois();
   }
 
   // ---------- Mais → Ordenha360 ----------
-  function o3Todas() { return osVisiveis().filter(o => o.ordenha360 && statusOS(o) !== 'cancelada'); }
+  function o3Todas() { return osVisiveis().filter(o => o.ordenha360 && !o.ordenha360.volta && statusOS(o) !== 'cancelada'); }
   function o3Numeros(l) {
     const prod = f => new Set(l.filter(f).map(o => o.produtorId)).size, pend = o => osConcluida(o) && o3Conta(o.ordenha360).pendente > 0;
-    return { aval: prod(() => true), resol: prod(o => osConcluida(o) && !o3Conta(o.ordenha360).pendente), pend: prod(pend), venc: prod(o => { const z = o3Prazo(o); return !!z && !!z.cls; }) };
+    return { aval: prod(() => true), resol: prod(o => osConcluida(o) && !o3Conta(o.ordenha360).pendente), pend: prod(pend), venc: prod(o => [o].concat(o3VoltasAbertas(o)).some(w => { const z = o3Prazo(w); return !!z && !!z.cls; })) };
   }
   function abrirO360() { showView('o360'); renderO360(); }
   function renderO360() {
@@ -26315,7 +26619,7 @@
     };
     tabela('o3p-pormes', 'Mês', mes, k => k ? fmtMesLongo(k) : '—');
     tabela('o3p-portec', 'Técnico', tec, k => k);
-    const fb = $('o3p-faltam'), faltam = l.filter(o => osAtiva(o) || o3Conta(o.ordenha360).pendente);
+    const fb = $('o3p-faltam'), faltam = l.flatMap(o => { if (osAtiva(o)) return [o]; const w = o3VoltasAbertas(o); return w.length ? w : o3Conta(o.ordenha360).pendente ? [o] : []; });   // da que já foi concluída, as de volta
     fb.innerHTML = '';
     if (!faltam.length) fb.textContent = 'Nada faltando.';
     porLinha(faltam, o => produtorPorId(o.produtorId)).forEach(g => {

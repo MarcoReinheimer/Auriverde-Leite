@@ -4074,6 +4074,14 @@
   .o3-bts2 .add-record-btn { margin: 0; text-align: center; }
   .o3-arq[hidden] { display: none; }
   .o3c-texto { min-height: 34vh; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  .o3-sempreco { display: block; margin-top: 4px; color: var(--tax); font-size: var(--fs-legenda); font-weight: 600; }
+  .o3-peca { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .o3-peca > span { flex: 1 1 160px; min-width: 0; }
+  .o3-peca .btn-secondary { flex: 0 1 auto; width: auto; min-height: 44px; margin: 0; padding: 8px 14px; }
+  .o3-peca-bt { width: 100%; min-height: 44px; margin: 8px 0 0; }
+  .o3-tarefa .o3-orc { width: 100%; min-height: 44px; margin-top: 8px; }
+  .o3-volta { margin-top: 8px; color: var(--soon); font-size: var(--fs-legenda); font-weight: 600; }
+  .o3-volta.ok { color: var(--accent-txt); }
   .o3-tag { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--accent-suave); color: var(--accent-txt); font-weight: 600; font-size: var(--fs-legenda); }
   .o3-prazo { font-weight: 600; font-size: var(--fs-legenda); }
   .o3-breve { color: var(--soon); } .o3-venc, .o3-fora { color: var(--tax); }

@@ -76,6 +76,8 @@ test('produtor não reconhecido: escolhe ou cadastra já preenchido; arquivo err
   await c.getByText('+ Cadastrar').click();
   await expect(app.locator('#cr-nome')).toHaveValue('Produtor Exemplo Dois');
   await expect(app.locator('#cr-cidade')).toHaveValue('Cidade Exemplo B');
+  await app.locator('#cr-linha').selectOption({ label: '+ Nova linha' });
+  await app.locator('#cr-linha-nova').fill('Linha Nova');
   await app.locator('#cr-salvar').click();
   if (await app.locator('#dialogo').isVisible()) await app.locator('#dialogo-ok').click();   // nome parecido: confirma
   await expect(c).toContainText('escolhido por você');
@@ -120,6 +122,8 @@ test('na visita: tarefas, antes e depois com o que passa do limite, e o PDF de r
   await t.nth(0).locator('input').fill('chega na sexta');
   await t.nth(5).getByText('Produtor não quis').click();
   await app.locator('#visita-concluir').click();
+  await expect(app.locator('#dialogo-msg')).toContainText('Sem preço (R$ 0,00)');   // as peças continuam avulsas
+  await app.locator('#dialogo-ok').click();
   await expect(app.locator('#dialogo-msg')).toHaveText('Gerar o relatório de retorno para a Aurora?');
   await app.evaluate(() => { window.__textos = []; const orig = registrarFontePdf; window.registrarFontePdf = d => { const x = orig(d), f = x.text; x.text = function (s) { window.__textos.push([].concat(s).join(' ')); return f.apply(this, arguments); }; return x; }; });
   await app.locator('#dialogo-ok').click();
