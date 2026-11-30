@@ -4142,6 +4142,19 @@
   .an-grupo { padding: 4px 0 4px 12px; border-left: 3px solid var(--line); }
   .gar-item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .gar-item:first-child { border-top: none; }
+  /* OS sem assinatura */
+  .mais-n.neutro { background: var(--accent-suave); color: var(--accent-txt); }
+  .ini-discreto { display: block; width: 100%; margin: 0 0 10px; padding: 10px 12px; min-height: 44px; border: none; background: none; color: var(--ink-soft); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+  .ficha-sem-assin { display: block; width: 100%; margin: 8px 0; padding: 12px 14px; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--accent-suave); color: var(--accent-txt); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+  .ini-discreto[hidden], .ficha-sem-assin[hidden] { display: none; }
+  .as-lista { margin: 10px 0; max-height: 34vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
+  .as-os { padding: 10px 12px; font-size: 13.5px; overflow-wrap: anywhere; }
+  .as-os + .as-os { border-top: 1px solid var(--line); }
+  .as-os b { display: block; }
+  .sa-item { display: block; width: 100%; padding: 12px 0; min-height: 44px; border: none; border-top: 1px solid var(--line); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .sa-item b, .sa-item span { display: block; }
+  .sa-item span { font-size: var(--fs-legenda); color: var(--ink-soft); }
+  #sa-modo { margin-bottom: 12px; }
   .gar-item-txt { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
   .gar-item-txt b { display: block; }
   .gar-item-txt span { font-size: var(--fs-legenda); color: var(--ink-soft); }

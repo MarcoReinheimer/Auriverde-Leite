@@ -56,11 +56,7 @@ test('concluir uma OS com peça e assinatura', async ({ app }) => {
   await app.locator('#ct-busca').fill('canzil');
   await app.locator('#ct-lista .pe-item', { hasText: /canzil teste/i }).click();
   await expect(app.locator('#os-pecas-lista .os-peca')).toHaveCount(1);
-  // sem assinatura não conclui
   await app.locator('#os-frases-servico .os-frase').first().click();
-  await app.locator('#visita-concluir').click();
-  await expect(app.locator('#dialogo-msg')).toHaveText('Para concluir, falta a assinatura do produtor.');
-  await app.locator('#dialogo-ok').click();
   const cv = app.locator('#os-assin-canvas');
   await cv.evaluate(e => e.scrollIntoView({ block: 'center' }));
   await app.waitForTimeout(500);

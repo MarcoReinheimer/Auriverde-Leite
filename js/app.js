@@ -172,7 +172,7 @@
 
   // Versão que aparece no fim do menu "Mais". Troque a cada atualização publicada:
   // quando alguém disser que "deu erro", dá para saber qual versão a pessoa está usando.
-  const APP_VERSAO = '2026.11.30';
+  const APP_VERSAO = '2026.11.30.1';
 
   // ================= confirmação e avisos =================
   // Dentro do Claude o app roda num quadro protegido, e o navegador IGNORA
@@ -943,6 +943,7 @@
     try { aplicarTiposPeca(docs.find(d => d.id === 'tiposPeca')); } catch (e) {}
     try { aplicarEquipVenda(docs.find(d => d.id === 'equipVenda')); } catch (e) {}
     try { aplicarKits(docs.find(d => d.id === 'kitsPecas')); } catch (e) {}
+    try { aplicarAssinCfg(docs.find(d => d.id === 'assinatura')); } catch (e) {}
     try { aplicarAurora(docs.find(d => d.id === 'aurora')); } catch (e) {}
     try { aplicarO3Pecas(docs.find(d => d.id === 'o360Pecas')); } catch (e) {}
     try { aplicarRegioes(docs.find(d => d.id === 'regioes')); } catch (e) {}
@@ -10115,7 +10116,7 @@
   var antigas = new Map();   // id → resumo (_res) ou a OS inteira, enquanto estiver montada
   const osNaJanela = o => osAtiva(o) || !o.data || o.data >= osCorte;
   const CAMPOS_RESUMO_OS = ['id', 'numero', 'produtorId', 'produtorNome', 'produtorLocal', 'status', 'tipo', 'categoria', 'atividade', 'data', 'agendadaPara', 'agendadaPeriodo', 'agendadaHora', 'concluidaEm', 'criadoEm', 'criadoPor',
-    'atualizadoEm', 'tecnicoId', 'arquivado', 'equipamentos', 'componentesTrocados', 'itensRevisados', 'teste', 'total', 'vendaId', 'vendaRemovida', 'encaminhamentoId', 'retornoDe', 'temAssinatura', 'fotosN', 'ordenha360', 'prazoAurora'];
+    'atualizadoEm', 'tecnicoId', 'arquivado', 'equipamentos', 'componentesTrocados', 'itensRevisados', 'teste', 'total', 'vendaId', 'vendaRemovida', 'encaminhamentoId', 'retornoDe', 'temAssinatura', 'semAssinatura', 'fotosN', 'ordenha360', 'prazoAurora'];
   function resumirOS(o) {
     const r = { _res: true };
     CAMPOS_RESUMO_OS.forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
@@ -10281,6 +10282,7 @@
     b.hidden = !n;
     if (!$('view-ordens').hidden) renderOrdens();
     if (!$('view-rota').hidden) renderRota();
+    pintarSemAssin();
     renderO360();
   }
   function osVisiveis() {
@@ -12781,8 +12783,8 @@
   // assinatura do produtor (com o dedo)
   // Os traços ficam guardados como pontos: se o quadro mudar de tamanho (girar o tablet), a assinatura
   // é desenhada de novo, inteira e na mesma proporção.
-  (function padAssinatura() {
-    const cv = $('os-assin-canvas');
+  function padAssinatura(pre, marcar) {
+    const cv = $(pre + '-canvas');
     const ctx = cv.getContext('2d');
     let desenhando = false, ult = null;
     let tracos = [], base = null;          // pontos nas medidas do quadro em que a assinatura começou
@@ -12797,11 +12799,11 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       // no quadro grande do tablet o traço engrossa um pouco, para não sumir no PDF
       ctx.lineWidth = 2.4 * Math.min(Math.max(r.width / 420, 1), 1.6); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#16221B';
-      if (!tracos.length) { base = null; vista = { k: 1, x: 0, y: 0 }; osAssinDesenhou = false; $('os-assin-guia').hidden = false; return; }
+      if (!tracos.length) { base = null; vista = { k: 1, x: 0, y: 0 }; marcar(false); $(pre + '-guia').hidden = false; return; }
       desenhando = false; ult = null;
       enquadrar(r.width, r.height);
       tracos.forEach(t => t.forEach((p, i) => { if (i) ligar(naVista(t[i - 1]), naVista(p)); }));
-      if (naTela) $('os-assin-pad').scrollIntoView({ block: 'center' });
+      if (naTela) $(pre + '-pad').scrollIntoView({ block: 'center' });
     }
     // a assinatura inteira cabe no quadro novo, sem esticar
     function enquadrar(w, h) {
@@ -12813,8 +12815,7 @@
     const naVista = p => ({ x: p.x * vista.k + vista.x, y: p.y * vista.k + vista.y });
     const naBase = p => ({ x: (p.x - vista.x) / vista.k, y: (p.y - vista.y) / vista.k });
     const ligar = (a, b) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
-    window.limparAssinatura = () => { tracos = []; base = null; vista = { k: 1, x: 0, y: 0 }; ajustar(); ctx.clearRect(0, 0, cv.width, cv.height); osAssinDesenhou = false; $('os-assin-guia').hidden = false; };
-    window.ajustarAssinatura = ajustar;
+    const limpar = () => { tracos = []; base = null; vista = { k: 1, x: 0, y: 0 }; ajustar(); ctx.clearRect(0, 0, cv.width, cv.height); marcar(false); $(pre + '-guia').hidden = false; };
     const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     cv.addEventListener('pointerdown', e => {
       ajustar();
@@ -12830,14 +12831,20 @@
       ligar(ult, p);
       tracos[tracos.length - 1].push(naBase(p));
       ult = p;
-      if (!osAssinDesenhou) { osAssinDesenhou = true; $('os-assin-guia').hidden = true; }
+      marcar(true); $(pre + '-guia').hidden = true;
       e.preventDefault();
     });
     const fim = () => { desenhando = false; ult = null; };
     cv.addEventListener('pointerup', fim); cv.addEventListener('pointercancel', fim); cv.addEventListener('pointerleave', fim);
     if (window.ResizeObserver) new ResizeObserver(ajustar).observe(cv); else window.addEventListener('resize', ajustar);
     if (window.IntersectionObserver) new IntersectionObserver(es => { naTela = es[es.length - 1].isIntersecting; }).observe(cv);
-    $('os-assin-limpar').addEventListener('click', () => window.limparAssinatura());
+    $(pre + '-limpar').addEventListener('click', limpar);
+    return { limpar, ajustar };
+  }
+  (function assinaturaDaOS() {
+    const pad = padAssinatura('os-assin', v => { osAssinDesenhou = v; });
+    window.limparAssinatura = pad.limpar;
+    window.ajustarAssinatura = pad.ajustar;
     $('os-assin-refazer').addEventListener('click', () => {
       osAssinaturaAtual = null;
       $('os-assin-img').hidden = true;
@@ -12846,9 +12853,9 @@
     });
   })();
   // a assinatura vai reduzida (PNG pequeno, só os traços) para caber bem no banco
-  function assinaturaComoImagem() {
-    const cv = $('os-assin-canvas');
-    if (!osAssinDesenhou || !cv.width) return null;
+  function assinaturaComoImagem() { return osAssinDesenhou ? imagemDoPad($('os-assin-canvas')) : null; }
+  function imagemDoPad(cv) {
+    if (!cv.width) return null;
     const w = Math.min(560, cv.width), h = Math.round(cv.height * (w / cv.width));
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
@@ -12957,7 +12964,7 @@
     ['pecas', 'os-sec-pecas', 'Peças', () => { const n = osPecas.filter(p => (p.descricao || '').trim() || Number(p.valor) > 0).length, t = totaisOS().total; return n || t ? n + (t ? ' · ' + semCentavos(t) : '') : ''; },
       () => $('os-kit-aviso').hidden ? '' : $('os-kit-aviso').textContent, () => true],
     ['fotos', 'os-sec-fotos', 'Fotos', () => String(fotosForm.length), () => '', () => true],
-    ['assin', 'os-sec-assin', 'Assinatura', null, () => osAssinaturaAtual || osAssinDesenhou ? 'assinada' : $('os-ausente').checked ? 'produtor ausente' : 'falta', () => !!osAssinaturaAtual]
+    ['assin', 'os-sec-assin', 'Assinatura', null, () => osAssinaturaAtual || osAssinDesenhou ? 'assinada' : $('os-ausente').checked ? 'produtor ausente' : assinExigida() ? 'falta' : 'pode colher depois', () => !!osAssinaturaAtual]
   ];
   var osDobra = null;   // chave → fechado (o que a pessoa abriu ou fechou nesta OS)
   function pintarDobrasOS() {
@@ -13115,7 +13122,7 @@
     if ((osStatus === 'andamento' || osStatus === 'concluida')) setTimeout(() => { if (!osAssinaturaAtual && !osAssinDesenhou) window.limparAssinatura(); }, 30);
   });
 
-  // "Concluir" do rodapé: um toque, sem perguntar de novo. Falta o serviço ou a assinatura? Avisa e não conclui.
+  // "Concluir" do rodapé: um toque, sem perguntar de novo. Falta o serviço (ou a assinatura, se o Administrador exige)? Avisa e não conclui.
   let osSalvando = false, osEnviar = false;
   async function concluirOSDoForm(enviar) {
     if (osSalvando) return;
@@ -13133,7 +13140,7 @@
     if (!temServico) falta.push(['o serviço feito', $('visita-desc')]);
     const ausente = $('os-ausente').checked && !osAssinaturaAtual;
     if (ausente && !fotosForm.length) falta.push(['a foto do local (produtor ausente)', $('os-ausente-box')]);
-    if (!ausente && !osAssinaturaAtual && !osAssinDesenhou) falta.push(['a assinatura do produtor', $('os-assin-pad')]);
+    if (assinExigida() && !ausente && !osAssinaturaAtual && !osAssinDesenhou) falta.push(['a assinatura do produtor', $('os-assin-pad')]);
     { const n = o3F ? o3F.tarefas.filter(t => !t.sit).length : 0; if (n) falta.push(['marcar ' + plural(n, 'tarefa da Aurora', 'tarefas da Aurora'), $('os-sec-o360')]); }
     if (falta.length) {
       await avisar('Para concluir, falta ' + falta.map(f => f[0]).join(' e ') + '.');
@@ -13237,6 +13244,9 @@
       canceladaMotivo: st === 'cancelada' ? $('os-cancel-motivo').value.trim() : ''
     };
     if (exec && (ausente || (osBase && osBase.produtorAusente))) payload.produtorAusente = ausente;
+    // concluída sem assinar: dá para colher depois (as OS antigas, sem essa marca, ficam como estão)
+    if (osBase && osBase.semAssinatura) payload.semAssinatura = st === 'concluida' && !assinatura && !ausente;
+    else if (st === 'concluida' && (!osBase || statusOS(osBase) !== 'concluida') && !assinatura && !ausente) payload.semAssinatura = true;
     payload.duracaoMin = duracaoMin(payload.horaInicio, payload.horaFim);
     if (exec) { const aprox = kmEstaAproximado(); if (aprox || (osBase && osBase.kmAproximado)) payload.kmAproximado = aprox; guardarPontoDoDia(vid, pid); }
     { const lvr = limparLevar(osLevar); if (lvr.length || (osBase && osBase.levar)) payload.levar = lvr; }
@@ -13271,6 +13281,7 @@
     renderManutSub();
     osParaDestacar = vid;
     const enviar = osEnviar;
+    if (st === 'concluida' && antes !== 'concluida' && payload.semAssinatura) avisoRapido('Concluída sem assinatura — dá para colher depois');
     const seguir = () => {
       if (limpAviso && abrirCorretiva) setTimeout(() => abrirCorretivaLimp(pid, limpAviso.fora, payload.numero, dataServico), 120);
       else if (st === 'concluida' && antes !== 'concluida' && enviar) enviarOSConcluida(pid, gravada, () => perguntarLocal(pid, payload, () => o3Oferecer(pid, gravada, () => perguntarRetorno(pid, vid, payload, null))));
@@ -13304,6 +13315,7 @@
     const container = $('visita-list');
     // Próxima revisão do produtor, logo abaixo do nome
     const ultimaRev = ultimaRevisaoDe(visitas);
+    pintarSemAssinFicha();
     const cab = $('produtor-proxima');
     if (ultimaRev) {
       const st = proximaStatus(addMonthsISO(ultimaRev.data, MESES_ATE_REVISAO));
@@ -13422,6 +13434,7 @@
       card.appendChild(a);
     }
     if (v.produtorAusente && !v.assinatura) bloco('Assinatura', 'Produtor ausente');
+    else if (osSemAssin(v)) bloco('Assinatura', 'Sem assinatura do produtor');
     if (st === 'cancelada' && v.canceladaMotivo) bloco('Cancelada', v.canceladaMotivo);
     if (feitos.length && osConcluida(v)) { const d = document.createElement('div'); d.className = 'proxima ok'; d.textContent = 'Próxima revisão: ' + fmtDate(addMonthsISO(v.data, MESES_ATE_REVISAO)); card.appendChild(d); }
     const autor = v.criadoPor && perfis[v.criadoPor] ? (perfis[v.criadoPor].name || '') : '';
@@ -13458,6 +13471,7 @@
     }
     if (pode && (st === 'andamento' || st === 'agendada' || st === 'aberta')) botao('Levei', () => abrirLevei({ produtorId: currentProdutorId, os: v }));
     if (pode && (st === 'andamento' || st === 'agendada' || st === 'aberta')) botao('✓ Concluir', () => concluirOSNoForm(v), true);
+    if (osSemAssin(v) && podeLancar('visitas')) botao('✍ Colher assinatura agora', () => abrirAssinar([{ ...v, produtorId: currentProdutorId }]), true);
     if (podeVer('exportar') && st !== 'cancelada') botao('📄 PDF / WhatsApp', e => gerarPdfOS(v, currentProdutorId, e.currentTarget));
     if (podeVer('exportar') && st !== 'cancelada' && v.teste && testeTemAlgo(v.teste)) botao('🧪 Relatório do teste (ISO)', e => gerarPdfTesteISO(v, currentProdutorId, e.currentTarget));
     if (agendaDisponivel && ultimaRev && v.id === ultimaRev.id) {
@@ -18612,6 +18626,7 @@
       fonte(7.5); cT(SUAVE);
       doc.text(pdfTxt('Produtor' + (v.assinadaEm ? ' · assinado em ' + new Date(v.assinadaEm).toLocaleDateString('pt-BR') : v.produtorAusente && !v.assinatura ? ' ausente no atendimento · foto do local nesta OS' : '')), M, ly + 8.3);
       if (v.produtorAusente && !v.assinatura) { fonte(11, 'bold'); cT(TINTA); doc.text('PRODUTOR AUSENTE', M + aw / 2, ly - 4, { align: 'center' }); fonte(7.5); cT(SUAVE); }
+      else if (!v.assinatura && osConcluida(v)) { fonte(10, 'bold'); cT(SUAVE); doc.text('Sem assinatura do produtor', M + aw / 2, ly - 4, { align: 'center' }); fonte(7.5); }
       doc.text('Técnico responsável', M + aw + 12, ly + 8.3);
       // rodapé
       const n = doc.getNumberOfPages();
@@ -26558,6 +26573,7 @@
     const aw = (LARG - 12) / 2, ly = y + (aw - 4) * .3 + 2;
     if (v.assinatura) pdfAssinatura(doc, v.assinatura, M + 2, y, aw - 4, (aw - 4) * .3);
     else if (v.produtorAusente) { fonte(11, 'bold'); cor(TINTA); doc.text('PRODUTOR AUSENTE', M + aw / 2, ly - 4, { align: 'center' }); }
+    else { fonte(10, 'bold'); cor(SUAVE); doc.text('Sem assinatura do produtor', M + aw / 2, ly - 4, { align: 'center' }); }
     doc.setDrawColor(...SUAVE); doc.setLineWidth(0.3); doc.line(M, ly, M + aw, ly); doc.line(M + aw + 12, ly, W - M, ly);
     fonte(8.5, 'bold'); cor(TINTA); doc.text(pdfTxt(v.assinadoPor || p.nome || 'Produtor'), M, ly + 4.5); doc.text(pdfTxt(nomeReal(v.tecnicoId) || 'Técnico'), M + aw + 12, ly + 4.5);
     fonte(7.5); cor(SUAVE); doc.text(pdfTxt('Produtor' + (v.assinadaEm ? ' · assinado em ' + new Date(v.assinadaEm).toLocaleDateString('pt-BR') : '')), M, ly + 8.3); doc.text('Técnico responsável', M + aw + 12, ly + 8.3);
@@ -26712,6 +26728,149 @@
     $('modal-o360-form').hidden = true;
     avisoRapido('OS criada em "Para agendar".');
   });
+
+  // =====================================================================
+  // OS SEM ASSINATURA: conclui sem assinar e colhe depois (uma ou várias de uma vez).
+  // A assinatura grava só os campos dela: serviço, peças, valores, venda e estoque não mudam.
+  // =====================================================================
+  var assinCfg = {};   // config/assinatura { exigir }
+  function assinExigida() { return !!assinCfg.exigir; }
+  function aplicarAssinCfg(doc) { if (DEMO_ATIVO && assinCfg.demo) return; assinCfg = doc || {}; pintarAssinCfg(); }
+  function pintarAssinCfg() { $('adm-assin-exigir').checked = assinExigida(); }
+  $('adm-assin-exigir').addEventListener('change', () => {
+    if (!ehAdmin()) { pintarAssinCfg(); return; }
+    const exigir = $('adm-assin-exigir').checked;
+    assinCfg = { exigir, ...(DEMO_ATIVO ? { demo: true } : {}) };   // na demonstração vale só neste aparelho, até fechar o app
+    if (!DEMO_ATIVO) {
+      gravar('set', 'config/assinatura', { exigir, atualizadoPor: viewerId || null, atualizadoEm: Date.now() });
+      registrarAtividade('editou', 'configuracoes', '', '', 'exigir assinatura: ' + (exigir ? 'sim' : 'não'));
+    }
+    avisoRapido(exigir ? 'Só conclui a OS com assinatura (ou produtor ausente com foto).' : 'A OS pode ser concluída sem assinatura.');
+  });
+  function osSemAssin(o) { return !!o.semAssinatura && !o.assinatura && !o.temAssinatura && osConcluida(o) && !o.arquivado; }
+  function listaSemAssin() { return osVisiveis().filter(osSemAssin).sort((a, b) => (b.data || '').localeCompare(a.data || '') || (Number(b.numero) || 0) - (Number(a.numero) || 0)); }
+  const semAssinTxt = n => plural(n, 'OS', 'OS') + ' sem assinatura';
+  // contador do Início (as minhas), o do menu Mais, a faixa da ficha e a lista, se estiver aberta
+  function pintarSemAssin() {
+    const l = listaSemAssin(), minhas = l.filter(o => viewerId && o.tecnicoId === viewerId).length;
+    $('ini-sem-assin').hidden = !minhas;
+    $('ini-sem-assin-txt').textContent = semAssinTxt(minhas);
+    $('mais-sem-assin-n').hidden = !l.length;
+    $('mais-sem-assin-n').textContent = String(l.length);
+    pintarSemAssinFicha();
+    if (!$('modal-sem-assin').hidden) pintarListaSemAssin();
+  }
+  function semAssinDaFicha() {
+    if (!currentProdutorId || !podeLancar('visitas')) return [];
+    // a OS inteira quando a ficha já tem; senão, a do índice
+    return listaSemAssin().filter(o => o.produtorId === currentProdutorId).map(o => { const v = visitas.find(x => x.id === o.id); return v ? { ...v, produtorId: o.produtorId } : o; }).filter(osSemAssin);
+  }
+  function pintarSemAssinFicha() {
+    const n = semAssinDaFicha().length;
+    $('ficha-sem-assin').hidden = !n;
+    $('ficha-sem-assin-txt').textContent = semAssinTxt(n);
+  }
+  $('ficha-sem-assin').addEventListener('click', () => { const l = semAssinDaFicha(); if (l.length) abrirAssinar(l, true); });
+
+  // ---------- a janela de assinar ----------
+  var asCtx = null, asDesenhou = false;
+  const asPad = padAssinatura('as', v => { asDesenhou = v; });
+  function resumoParaAssinar(o) {
+    const d = document.createElement('div'), t = document.createElement('b');
+    d.className = 'as-os';
+    t.textContent = [numOS(o.numero), fmtDate(o.data), OS_TIPOS[tipoOS(o)], CAT_LABEL[o.categoria]].filter(Boolean).join(' · ');
+    d.appendChild(t);
+    const linha = x => { if (!x) return; const l = document.createElement('div'); l.textContent = x; d.appendChild(l); };
+    linha(o.descricao || o.motivo || '');
+    if (o.revisao && revisaoTemAlgo(o.revisao.itens)) linha('Revisado: ' + itensFeitosLabels(o.revisao.itens).join(', '));
+    else if ((o.itensRevisados || []).length) linha('Revisado: ' + o.itensRevisados.join(', '));
+    if ((o.pecas || []).length) linha('Peças: ' + o.pecas.map(p => fmtQtd(p.qtd) + ' ' + (p.descricao || 'peça')).join(', '));
+    if (Number(o.total) > 0) linha('Total: ' + fmt(Number(o.total)));
+    return d;
+  }
+  // l: as OS (todas do mesmo produtor). comResumo: várias, com o resumo de cada uma para o produtor ver
+  function abrirAssinar(l, comResumo) {
+    if (!podeLancar('visitas') || !l.length) return;
+    const p = produtorPorId(l[0].produtorId) || {};
+    asCtx = { pid: l[0].produtorId, l };
+    $('as-tit').textContent = l.length > 1 ? 'Assinar ' + plural(l.length, 'OS', 'OS') : 'Colher assinatura';
+    $('as-sub').textContent = [p.nome, comResumo ? '' : numOS(l[0].numero) + ' · ' + fmtDate(l[0].data)].filter(Boolean).join(' · ');
+    const box = $('as-lista');
+    box.innerHTML = '';
+    box.hidden = !comResumo;
+    if (comResumo) l.forEach(o => box.appendChild(resumoParaAssinar(o)));
+    $('as-nome').value = p.nome || '';
+    $('as-salvar').textContent = l.length > 1 ? 'Assinar as ' + l.length : 'Salvar assinatura';
+    $('modal-assinar').hidden = false;
+    $('modal-assinar').querySelector('.modal-sheet').scrollTop = 0;
+    setTimeout(asPad.limpar, 60);
+  }
+  $('as-cancelar').addEventListener('click', () => { asCtx = null; $('modal-assinar').hidden = true; });
+  $('as-salvar').addEventListener('click', () => {
+    const c = asCtx;
+    if (!c) return;
+    const img = asDesenhou ? imagemDoPad($('as-canvas')) : null;
+    if (!img) { avisar('Falta a assinatura.'); return; }
+    asCtx = null;
+    const agora = Date.now(), nome = $('as-nome').value.trim(), p = produtorPorId(c.pid) || {};
+    let n = 0;
+    c.l.forEach(o => {
+      const i = ordensIndice.find(x => x.id === o.id);
+      if (i && !osSemAssin(i)) return;   // alguém já assinou em outro aparelho
+      // só os campos da assinatura; não passa por gravarOS para não mexer em peça, venda nem estoque
+      const m = { assinadoPor: nome, assinadaEm: agora, semAssinatura: false, atualizadoPor: viewerId || null, atualizadoEm: agora };
+      const h = o.historico || (i && i.historico);
+      if (h) m.historico = h.concat([{ acao: 'assinou', status: 'concluida', por: viewerId || null, em: agora }]).slice(-30);
+      gravar('update', 'produtores/' + c.pid + '/visitas/' + o.id, { ...m, assinatura: img });
+      gravar('update', 'ordens/' + o.id, { ...m, temAssinatura: true });
+      registrarAtividade('editou', 'os', o.id, (p.nome || '') + ' · ' + numOS(o.numero), 'assinatura colhida');
+      n++;
+    });
+    $('modal-assinar').hidden = true;
+    avisoRapido(n ? (n > 1 ? n + ' OS assinadas.' : 'Assinatura salva.') : 'Já estava assinada.');
+    pintarSemAssin();
+  });
+
+  // ---------- Mais → OS sem assinatura ----------
+  var saModo = 'linha', saTec = '';
+  function abrirSemAssin(tec) {
+    saTec = tec || '';
+    $('modal-sem-assin').hidden = false;
+    $('modal-sem-assin').querySelector('.modal-sheet').scrollTop = 0;
+    pintarListaSemAssin();
+  }
+  function pintarListaSemAssin() {
+    const todas = listaSemAssin(), box = $('sa-lista');
+    const tecs = [...new Set(todas.map(o => o.tecnicoId || '-'))].map(id => [id, id === '-' ? 'Sem técnico' : nomeReal(id) || 'Técnico']).sort((a, b) => a[1].localeCompare(b[1]));
+    encherSelect($('sa-tecnico'), [['', 'Todos os técnicos']].concat(tecs), saTec);
+    saTec = $('sa-tecnico').value;
+    const l = todas.filter(o => !saTec || (o.tecnicoId || '-') === saTec);
+    document.querySelectorAll('#sa-modo button').forEach(b => { const on = b.dataset.m === saModo; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    box.innerHTML = '';
+    if (!l.length) { box.textContent = 'Nenhuma OS sem assinatura.'; return; }
+    let grupos;
+    if (saModo === 'linha') grupos = porLinha(l, o => produtorPorId(o.produtorId));
+    else grupos = tecs.map(([id, rotulo]) => ({ rotulo, l: l.filter(o => (o.tecnicoId || '-') === id) })).filter(g => g.l.length);
+    grupos.forEach(g => {
+      const h = document.createElement('div');
+      h.className = 'prev-linha'; h.textContent = g.rotulo + ' (' + g.l.length + ')';
+      box.appendChild(h);
+      g.l.forEach(o => {
+        const b = document.createElement('button'), t = document.createElement('b'), s = document.createElement('span'), p = produtorPorId(o.produtorId) || {};
+        b.type = 'button'; b.className = 'sa-item';
+        t.textContent = p.nome || o.produtorNome || 'Produtor';
+        s.textContent = [numOS(o.numero), fmtDate(o.data), saModo === 'linha' ? (o.tecnicoId ? nomeReal(o.tecnicoId) || 'Técnico' : 'Sem técnico') : localDoProdutor(p)].filter(Boolean).join(' · ');
+        b.append(t, s);
+        b.addEventListener('click', () => { $('modal-sem-assin').hidden = true; abrirOSDoIndice(o, 'home'); });
+        box.appendChild(b);
+      });
+    });
+  }
+  $('sa-modo').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { saModo = b.dataset.m; pintarListaSemAssin(); }));
+  $('sa-tecnico').addEventListener('change', () => { saTec = $('sa-tecnico').value; pintarListaSemAssin(); });
+  $('sa-fechar').addEventListener('click', () => { $('modal-sem-assin').hidden = true; });
+  $('mais-sem-assin').addEventListener('click', () => abrirSemAssin());
+  $('ini-sem-assin').addEventListener('click', () => abrirSemAssin(viewerId));
 
   // =====================================================================
   // TELA DO SETOR (modo TV): ./?tv
